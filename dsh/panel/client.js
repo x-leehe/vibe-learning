@@ -32,7 +32,7 @@ let setZoomRef = null;
 .vlp-btn:disabled{opacity:.4;cursor:default}
 .vlp-sel{flex:none;max-width:240px;height:32px;padding:0 8px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));background:var(--dsw-specific-input-major,#f5f6f7);color:inherit;font:inherit;font-size:13px;cursor:pointer}
 .vlp-flow{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
-.vlp-col{max-width:840px;margin:0 auto;padding:28px 44px 24px;display:flex;flex-direction:column;gap:18px}
+.vlp-col{max-width:920px;margin:0 auto;padding:28px 44px 24px;display:flex;flex-direction:column;gap:18px}
 .vlp-user{align-self:flex-end;max-width:76%;padding:10px 16px;border-radius:22px;font-size:15px;line-height:24px;white-space:pre-wrap;background:var(--dsw-specific-bubble,#eff6ff)}
 .vlp-ai{font-size:15px;line-height:26px}
 .vlp-ai p{margin:0 0 12px}
