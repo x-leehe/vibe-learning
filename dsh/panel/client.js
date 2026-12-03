@@ -65,8 +65,8 @@ let setZoomRef = null;
 .vlp-chip-x:hover{opacity:1}
 .vlp-flow{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 .vlp-col{max-width:920px;margin:0 auto;padding:28px 44px 24px;display:flex;flex-direction:column;gap:18px}
-.vlp-user{align-self:flex-end;max-width:76%;padding:10px 16px;border-radius:22px;font-size:15px;line-height:24px;white-space:pre-wrap;background:var(--dsw-specific-bubble,#eff6ff)}
-.vlp-ai{font-size:15px;line-height:26px}
+.vlp-user{align-self:flex-end;max-width:76%;padding:10px 16px;border-radius:22px;font-size:var(--dsh-content-font-size,15px);line-height:24px;white-space:pre-wrap;background:var(--dsw-specific-bubble,#eff6ff)}
+.vlp-ai{font-size:var(--dsh-content-font-size,15px);line-height:26px}
 .vlp-ai p{margin:0 0 12px}
 .vlp-ai p:last-child{margin-bottom:0}
 .vlp-ai strong{font-weight:600}
@@ -111,7 +111,7 @@ let setZoomRef = null;
 .vlp-stop{background:var(--dsw-alias-button-primary-fill,#1a1a1a)}
 .vlp-center{flex:1;display:grid;place-items:center;padding:24px;text-align:center}
 .vlp-welcome{max-width:520px}
-.vlp-welcome h2{margin:0 0 8px;font-size:20px;line-height:28px}
+.vlp-welcome h2{margin:0 0 8px;font-size:calc(var(--dsh-content-font-size,15px) + 5px);line-height:28px}
 .vlp-welcome p{margin:0 0 18px;font-size:13px;line-height:21px;color:var(--dsw-alias-label-secondary,#5f6368)}
 .vlp-card{padding:16px;border-radius:16px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.08));background:var(--dsw-alias-bg-l2,#fafafa);text-align:left}
 .vlp-loading{padding:24px;text-align:center;font-size:13px;color:var(--dsw-alias-label-secondary,#5f6368)}
@@ -198,7 +198,18 @@ let setZoomRef = null;
       return nodes;
     }
 
+    // dsh 自己的 UI 组件（浏览器模块表里就有，不用额外依赖）：图标、Markdown 渲染
+    let PRIM = null;
+    try { PRIM = require('@deepseek-ai/dsh-client-ui-primitives'); } catch { PRIM = null; }
+    const IconPlus = PRIM && (PRIM.IconPlusOutlineMedium || PRIM.IconPlusOutlineRegular || null);
+    const IconSend = PRIM && (PRIM.IconSendOutlineMedium || PRIM.IconSendOutlineRegular || null);
+    const NativeMarkdown = PRIM && PRIM.MarkdownText ? PRIM.MarkdownText : null;
+
     function Markdown({ text }) {
+      // 能拿到 dsh 自己的 MarkdownText 就用它：字重、行距、代码块、公式跟原生对话一模一样
+      if (NativeMarkdown) {
+        try { return h('div', { className: 'vlp-ai' }, h(NativeMarkdown, { text: String(text || '') })); } catch { /* 退回自己的 */ }
+      }
       const out = [];
       const parts = String(text || '').split(/```/);
       parts.forEach((part, pi) => {
@@ -672,7 +683,7 @@ let setZoomRef = null;
                   title: '塞一份资料给它（文本文件，512KB 以内）',
                   disabled: busy,
                   onClick: () => { if (fileRef.current) fileRef.current.click(); },
-                }, '+'),
+                }, IconPlus ? h(IconPlus, { size: 16 }) : '+'),
                 h('input', {
                   ref: fileRef,
                   type: 'file',
@@ -715,8 +726,9 @@ let setZoomRef = null;
                   onClick: busy ? stop : send,
                   disabled: !busy && !draft.trim(),
                   title: busy ? '停止' : '发送',
-                }, h('svg', { viewBox: '0 0 24 24', fill: 'none' },
-                  h('path', { d: busy ? ICON_STOP : ICON_SEND, fill: 'currentColor' }))))))));
+                }, busy || !IconSend ? h('svg', { viewBox: '0 0 24 24', fill: 'none' },
+                  h('path', { d: busy ? ICON_STOP : ICON_SEND, fill: 'currentColor' }))
+                  : h(IconSend, { size: 18 })))))));
     }
 
     function errorText(code, message) {
