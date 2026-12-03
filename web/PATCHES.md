@@ -38,3 +38,17 @@ pnpm install                 # 别挂代理，直连 registry 最快
 npx rspack build --config vibe.rspack.config.ts
 robocopy .\dist ..\vibe-learning\web /E
 ```
+
+## 第二版（模型 / 思考 / 风格回到界面）
+
+- 新增 `src/components/chatInput/VibeControls.tsx` + `.module.css`：输入框工具行里三个胶囊选择器 ——
+  - **模型**：拉我们自己 `/api/models`（33 个，按 group 分组），非 DeepSeek 不显示「思考」；
+  - **思考**：`Off / Low / High / Max`（dsh 只认这四档）；
+  - **风格**：按内容来 / 讲故事 / 按部就班 / 偏爱公式。
+  选完存 localStorage（`vl:model` / `vl:effort` / `vl:style`），发消息时走请求头 `x-vl-model` / `x-vl-effort` / `x-vl-style`。
+- `src/services/api/client.ts`：`streamMessage()` 带上上面三个头；`uploadFile()` 打 `/api/upload`。
+- `src/components/chatInput/ChatInput.tsx`：原来左边那两个「深度思考 / 智能搜索」按钮和右边重复的纸夹都删掉，换成左边的「+」，紧挨着 `VibeControls`。
+- `src/components/base/icons.tsx`：加 `IconPlusOutline16`。
+- `src/i18n/{zh,en}.ts`、`src/index.html`：应用名与标题改成 Vibe Learning。
+
+服务端配合：`/api/models`、`POST /api/upload`、`POST /anthropic/v1/messages`（读三个头，调 `startDshAgent`），图从 `/chatfig/<会话>/<文件名>.svg` 出。

@@ -671,8 +671,12 @@ async function anthropicMessages(req, res) {
   const withFiles = messages.some((m) => Array.isArray(m?.content)
     && m.content.some((b) => b?.type === 'image' || b?.type === 'document'));
   const tools = withFiles ? 'learn' : 'none';
+  // 面板上的三个选择：模型、思考强度、讲解风格（没选就用默认）
+  const picked = pickModel(req.headers['x-vl-model'] || body?.model);
+  const effort = EFFORT_CHOICES.includes(req.headers['x-vl-effort']) ? req.headers['x-vl-effort'] : 'off';
+  const style = STYLES[req.headers['x-vl-style']] || '';
   const run = runAgent({
-    prompt, cwd: dir, tools, model: pickModel(body?.model), effort: 'off',
+    prompt: style ? style + '\n\n' + prompt : prompt, cwd: dir, tools, model: picked, effort,
     onDelta: take,
     onStatus: (s, reset = true) => { if (reset) { blocks = []; buf = ''; } },
   });
@@ -702,9 +706,19 @@ const SVG_THEME = `<style>
 text{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif}
 </style>`;
 
+// 模型偶尔把 style 写成 `style="fill:var(--a);stroke="var(--b)"` —— 属性里多了一层引号，XML 解析直接报
+// 「attributes construct error」，整张图成了破图。这里把 `;属性="值"` 掰回 `;属性:值`（只在 `;` 后面动手，不会碰正常属性）。
+function fixStyleQuotes(svg) {
+  return String(svg)
+    // style="fill="var(--sheet)" → style="fill:var(--sheet)"
+    .replace(/style="([A-Za-z-]+)="([^"]{0,80})"/g, 'style="$1:$2"')
+    // style="a:b;stroke="var(--ink)" → style="a:b;stroke:var(--ink)"
+    .replace(/;([A-Za-z-]+)="([^"<>]{0,80})"/g, ';$1:$2"');
+}
+
 function standaloneSvg(svg) {
   // 内联在页面里时不用 xmlns；单独当图片打开（<img src> 或直接看文件）必须有，否则浏览器不画
-  return String(svg).replace(/<svg([^>]*)>/i, (m, attrs) => {
+  return fixStyleQuotes(svg).replace(/<svg([^>]*)>/i, (m, attrs) => {
     const withNs = /\sxmlns=/.test(attrs) ? attrs : ` xmlns="http://www.w3.org/2000/svg"${attrs}`;
     return `<svg${withNs}>${SVG_THEME}`;
   });
@@ -725,6 +739,12 @@ function sendChatFig(res, rel) {
 const SYSTEM = '你在学习者自己电脑上的学习页面里当导师。回答格式、规则和材料都在用户消息里，严格照着做。';
 // 面板/页面能选的模型和思考强度：模型列表就是他自己 dsh 里配的那些（见 agent-dsh.mjs 的 listModels）
 const EFFORT_CHOICES = ['off', 'low', 'high'];
+// 讲解风格：面板上选了就把这一句放在 prompt 最前面（回答格式还是照 answer-spec，只换讲法）
+const STYLES = {
+  story: '【讲解风格】多用故事和具体场景讲：先给一个人、一件正在发生的事，再把概念放进这件事里说清楚。',
+  strict: '【讲解风格】按部就班：先一句话给结论，再按 因为 → 所以 的次序一层层推，每层只讲一件事。',
+  math: '【讲解风格】偏爱公式和数字：能用式子和量级说清的就写出来，符号先解释再用。',
+};
 let modelsCache = null;
 function modelChoices() {
   if (!modelsCache) {
