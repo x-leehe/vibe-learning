@@ -176,7 +176,7 @@ async function handle(req, res) {
   }
   // chat-demo 前端（web/）：静态文件 + 它要的两条接口
   if (url.pathname === '/app' || url.pathname.startsWith('/app/')) return sendWeb(res, url.pathname.slice(4).replace(/^\/?/, '/'));
-  if (url.pathname.startsWith('/chatfig/') && req.method === 'GET') return sendChatFig(res, url.pathname.slice(9));
+  if (url.pathname.startsWith('/chatfig/') && req.method === 'GET') return sendChatFig(res, url.pathname.slice(9), url.searchParams.get('t'));
   if (url.pathname === '/models' && req.method === 'GET') return json(res, 200, { data: [{ id: 'vibe-learning', type: 'model', display_name: 'Vibe Learning' }] });
   if (url.pathname === '/api/upload' && req.method === 'POST') return chatUpload(req, res);
   if (url.pathname === '/anthropic/v1/messages' && req.method === 'POST') return anthropicMessages(req, res);
@@ -659,7 +659,7 @@ async function anthropicMessages(req, res) {
       else if (o?.t === 'view' && typeof o.svg === 'string') {
         figs += 1;
         const name = `fig-${figs}.svg`;
-        fs.writeFileSync(path.join(dir, 'fig', name), standaloneSvg(o.svg));
+        fs.writeFileSync(path.join(dir, 'fig', name), String(o.svg));
         const alt = String(o.alt || o.title || '图').replace(/[\[\]\n]/g, ' ');
         blocks.push(`\n\n![${alt}](${BASE}/chatfig/${sid}/${name})\n\n`);
       }
@@ -699,12 +699,16 @@ async function anthropicMessages(req, res) {
   ev('message_stop', {});
   res.end();
 }
-// 图在聊天里是以 <img src="...svg"> 显示的，页面上的 CSS 变量进不去，所以把两套主题色写进 SVG 自己身上
-const SVG_THEME = `<style>
-:root{--paper:#F2F4F7;--sheet:#FFFFFF;--ink:#16202B;--ink-2:#465363;--ink-3:#7A8491;--rule:#DCE1E7;--accent:#2E44C6;--accent-ink:#FFFFFF;--accent-soft:#E8EBFB;--marker:#FFE07A;--marker-ink:#352A00;--ok:#1C7A51;--ok-soft:#DDF1E6;--code-bg:#EDF0F4;--r-contains:#2E44C6;--r-isa:#6B4FBB;--r-needs:#0F7B8A;--r-causes:#B4590A;--r-contrast:#B3261E;--r-extends:#1C7A51;--r-example:#7A8491}
-@media (prefers-color-scheme: dark){:root{--paper:#0F141A;--sheet:#161C24;--ink:#E3E8EE;--ink-2:#A8B2BE;--ink-3:#737E8A;--rule:#27303B;--accent:#8D9CFF;--accent-ink:#0F141A;--accent-soft:#222A4D;--marker:#D8B43F;--marker-ink:#171200;--ok:#5BC693;--ok-soft:#163126;--code-bg:#1C242E;--r-contains:#8D9CFF;--r-isa:#B9A4F5;--r-needs:#5CC3D1;--r-causes:#F0A35E;--r-contrast:#F2867C;--r-extends:#5BC693;--r-example:#9AA4B0}}
-text{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif}
-</style>`;
+// 图在聊天里是以 <img src="...svg"> 显示的，页面上的 CSS 变量进不去，所以把主题色写进 SVG 自己身上。
+// 用 ?t=dark / ?t=light 跟界面主题走（不用 prefers-color-scheme，那个只看系统，跟页面深浅色不是一回事）。
+const SVG_LIGHT = `:root{--paper:#F2F4F7;--sheet:#FFFFFF;--ink:#16202B;--ink-2:#465363;--ink-3:#7A8491;--rule:#DCE1E7;--accent:#2E44C6;--accent-ink:#FFFFFF;--accent-soft:#E8EBFB;--marker:#FFE07A;--marker-ink:#352A00;--ok:#1C7A51;--ok-soft:#DDF1E6;--code-bg:#EDF0F4;--r-contains:#2E44C6;--r-isa:#6B4FBB;--r-needs:#0F7B8A;--r-causes:#B4590A;--r-contrast:#B3261E;--r-extends:#1C7A51;--r-example:#7A8491}`;
+const SVG_DARK = `:root{--paper:#0F141A;--sheet:#161C24;--ink:#E3E8EE;--ink-2:#A8B2BE;--ink-3:#737E8A;--rule:#27303B;--accent:#8D9CFF;--accent-ink:#0F141A;--accent-soft:#222A4D;--marker:#D8B43F;--marker-ink:#171200;--ok:#5BC693;--ok-soft:#163126;--code-bg:#1C242E;--r-contains:#8D9CFF;--r-isa:#B9A4F5;--r-needs:#5CC3D1;--r-causes:#F0A35E;--r-contrast:#F2867C;--r-extends:#5BC693;--r-example:#9AA4B0}`;
+const SVG_FONT = 'text{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif}';
+function svgTheme(theme) {
+  const vars = theme === 'dark' ? SVG_DARK : theme === 'light' ? SVG_LIGHT
+    : `${SVG_LIGHT}@media (prefers-color-scheme: dark){${SVG_DARK}}`;
+  return `<style>${vars}${SVG_FONT}</style>`;
+}
 
 // 模型偶尔把 style 写成 `style="fill:var(--a);stroke="var(--b)"` —— 属性里多了一层引号，XML 解析直接报
 // 「attributes construct error」，整张图成了破图。这里把 `;属性="值"` 掰回 `;属性:值`（只在 `;` 后面动手，不会碰正常属性）。
@@ -716,20 +720,21 @@ function fixStyleQuotes(svg) {
     .replace(/;([A-Za-z-]+)="([^"<>]{0,80})"/g, ';$1:$2"');
 }
 
-function standaloneSvg(svg) {
+function standaloneSvg(svg, theme) {
   // 内联在页面里时不用 xmlns；单独当图片打开（<img src> 或直接看文件）必须有，否则浏览器不画
   return fixStyleQuotes(svg).replace(/<svg([^>]*)>/i, (m, attrs) => {
     const withNs = /\sxmlns=/.test(attrs) ? attrs : ` xmlns="http://www.w3.org/2000/svg"${attrs}`;
-    return `<svg${withNs}>${SVG_THEME}`;
+    return `<svg${withNs}>${svgTheme(theme)}`;
   });
 }
-function sendChatFig(res, rel) {
+function sendChatFig(res, rel, theme) {
   const [sid, name] = String(rel).split('/');
   if (!/^chat-[A-Za-z0-9_-]{1,44}$/.test(sid || '') || !/^fig-\d+\.svg$/.test(name || '')) return json(res, 404, { error: 'not_found' });
   const file = path.join(CHAT_DIR, sid, 'fig', name);
   if (!fs.existsSync(file)) return json(res, 404, { error: 'not_found' });
   res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' });
-  res.end(fs.readFileSync(file));
+  const raw = fs.readFileSync(file, 'utf8').replace(/<style>\s*:root\{--paper:#F2F4F7[\s\S]*?<\/style>/g, '');
+  res.end(standaloneSvg(raw, theme));
 }
 
 // ---------- 本机的 AI ----------
@@ -738,7 +743,7 @@ function sendChatFig(res, rel) {
 // 返回 { done: Promise<{ text, model } 或 { error, message, text }>, kill }
 const SYSTEM = '你在学习者自己电脑上的学习页面里当导师。回答格式、规则和材料都在用户消息里，严格照着做。';
 // 面板/页面能选的模型和思考强度：模型列表就是他自己 dsh 里配的那些（见 agent-dsh.mjs 的 listModels）
-const EFFORT_CHOICES = ['off', 'low', 'high'];
+const EFFORT_CHOICES = ['off', 'low', 'high', 'max'];
 // 讲解风格：面板上选了就把这一句放在 prompt 最前面（回答格式还是照 answer-spec，只换讲法）
 const STYLES = {
   story: '【讲解风格】多用故事和具体场景讲：先给一个人、一件正在发生的事，再把概念放进这件事里说清楚。',

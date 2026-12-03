@@ -122,23 +122,40 @@ index 7a66a71..7f9b754 100644
              ref={fileInputRef}
              type="file"
 diff --git a/src/components/markdown/Link.tsx b/src/components/markdown/Link.tsx
-index e943bd5..5cf10e4 100644
+index e943bd5..b4bb7b3 100644
 --- a/src/components/markdown/Link.tsx
 +++ b/src/components/markdown/Link.tsx
-@@ -45,9 +45,16 @@ export const Link = memo(function Link({
-   )
+@@ -1,5 +1,5 @@
+ import type { Image, Link as LinkNode } from 'mdast'
+-import { memo, type ReactNode } from 'react'
++import { memo, type ReactNode, useEffect, useState } from 'react'
+ 
+ const sanitizeUrl = (url: string) => {
+   // 如果URL没有协议，添加默认的https协议
+@@ -46,8 +46,27 @@ export const Link = memo(function Link({
  })
  
--/** Markdown 图片显示为指向图片地址的链接 */
-+/**
-+ * Markdown 图片：默认显示为指向图片地址的链接（图片地址来自模型，不可信）。
-+ * vibe-learning 版本：本机 serve.mjs 生成的图（同一来源的 /chatfig/…）直接画出来，
-+ * 那些图是我们自己画的 SVG，没有外链风险。
-+ */
+ /** Markdown 图片显示为指向图片地址的链接 */
++/** 学习页的图跟着界面深浅色走（图里的颜色变量在服务端按 t 参数烘进去）。 */
++function useDarkTheme(): boolean {
++  const read = () => typeof document !== 'undefined' && document.body.classList.contains('dark')
++  const [dark, setDark] = useState(read)
++  useEffect(() => {
++    if (typeof document === 'undefined') return
++    const observer = new MutationObserver(() => setDark(read()))
++    observer.observe(document.body, { attributes: true, attributeFilter: ['class'] })
++    return () => observer.disconnect()
++  }, [])
++  return dark
++}
++
  export function ImageAsLink({ node }: { node: Image }) {
    const url = sanitizeUrl(node.url)
++  const dark = useDarkTheme()
++  // 我们自己服务出的图（/chatfig/...）直接显示成图片；别的外链仍然只给链接，避免渲染模型瞎写的地址
 +  if (url && typeof window !== 'undefined' && url.startsWith(window.location.origin + '/chatfig/')) {
-+    return <img src={url} alt={node.alt ?? ''} title={node.title ?? ''} loading="lazy" />
++    const themed = url + (url.includes('?') ? '&' : '?') + 't=' + (dark ? 'dark' : 'light')
++    return <img src={themed} alt={node.alt ?? ''} title={node.title ?? ''} loading="lazy" />
 +  }
    return (
      <a href={url} title={node.title ?? ''} target="_blank" rel="noreferrer">
