@@ -84,6 +84,7 @@
 | `dsh/vibe.patch.yml` | 叠在 dsh-base 上的配置：打开被 headless 关掉的 `credentials`/`authorization`、选模型和 `reasoningEffort`、关掉 `tool-pwsh`/`tool-bash`、用一条 `insert` 挂上 `vl-stream.mjs` |
 | `dsh/vl-stream.mjs` | dsh 插件：挂在 `agent/assistant-stream` 上，把每个 `text-delta` 写成一行 `{"type":"vl/text","text":"…"}` 交给 `agent-dsh.mjs`，页面就能边生成边画 |
 | `win/install.ps1` | 安装和更新：查 node 和 dsh、robocopy 到 `%USERPROFILE%\.dsh\skills\vibe-learning`、桌面和开始菜单放「Vibe Learning」快捷方式、打开首页 |
+| `dsh/panel/` | dsh 网页的客户端插件：左侧栏一个「学习」图标，点开是长得像 dsh 对话界面的学习面板，直接跟本机 4178 说话（`client.js` 是手写的浏览器 bundle，不用构建） |
 | `win/launch.vbs` | 快捷方式指向它：隐藏窗口起 `node serve.mjs`（自带把首页开出来），失败弹 MsgBox |
 | `win/make-icon.mjs`、`win/vibe-learning.ico` | 用 `mac/icon.svg` 截 256 透明 PNG 再拼成 .ico，快捷方式用它 |
 | `browser.mjs` | 找 Chromium：`CHROME` → Chrome/Edge/Brave 的常见路径；`check.mjs`、`e2e.mjs` 都用它 |
@@ -98,3 +99,23 @@ dsh 这边的几个坑，改之前先知道：
 - 开题（`prepareTopic`）也走同一个 `startAgent`，所以它同样按 `research` 的只读权限跑。
 
 测试这台机器上一样跑：`node e2e.mjs http://127.0.0.1:4198 "一句话" <截图目录> 120`（本机没装 Chrome 时 `browser.mjs` 会用 Brave）；起测试服务用 `$env:VIBE_LEARNING_HOME`、`$env:VIBE_LEARNING_PORT`，测完 `node serve.mjs stop`。
+
+### dsh 网页里那个面板（`dsh/panel/`）
+
+除了独立页面，还能在 dsh 自己的网页（默认 `http://127.0.0.1:3080`）左边栏点开一个「学习」图标，里面是长得像 dsh 对话界面的学习面板：话题列表在标题栏，消息流、图、输入框都在，回答直接问本机 4178。
+
+装它（只需一次）：
+
+```powershell
+dsh plugin --profile web add "C:/path/to/vibe-learning/dsh/panel"
+```
+
+`dsh plugin add` 会把它 link 进 `%USERPROFILE%\.dsh\profiles\web`，并因为 `package.json` 里声明了 `dsh.bundle` 而自动写进 `dsh.profile.bundles`；改完 `client.js` 不用重装，刷新 dsh 网页即可（`dsh-hmr` 会盯 `profiles/web/package.json` 和 patch）。
+
+它是纯客户端插件，三个文件：`package.json`（`dsh.client {platform:'web'}` + `dsh.bundle.patch`）、`cordis.patch.yml`（一条 `insert`）、`client.js`（手写 bundle，`window.__ModuleLoader__.load({id, factory(require){ … }})`，只 `require('react')`）。注册两个席位：`sidebar.panellist` 放图标（`id` + `label:'学习'`），`main` 放面板（同一个 `id` 作 `key`）——dsh 里侧栏项和主面板靠同一个 id 配对，点图标会自动 `selectPanel(id)`，不用自己写点击。
+
+几条踩过的坑：
+
+- `@deepseek-ai/dsh-client-ui-conversation` 这些包**不导出任何组件**（组件都在 `src/client/skeleton/*.tsx` 里，只通过 slot 注册），浏览器端能 `require` 的只有种子表里的 `react`、`react-dom`、`zod`、`@deepseek-ai/dsh-client-ui-primitives` 等。所以面板是照 dsh 的设计变量（`--dsw-alias-*`、`--dsw-specific-bubble` …）手写的，样式跟着主题走，别指望 import 原生组件。
+- 跨端口取数据要 CORS：`serve.mjs` 只放行 `ALLOWED_ORIGINS`（默认含 `http://127.0.0.1:3080` 和 `http://localhost:3080`），别的站点的 `Origin` 拿不到 `Access-Control-Allow-Origin`；要加就设 `VIBE_LEARNING_ORIGINS`。
+- `dsh web` 有登录 token（进程内随机生成，只打印在启动它的终端里），拿不到 token 的 headless 浏览器会被 401 挡住，所以面板只能用真浏览器验证。

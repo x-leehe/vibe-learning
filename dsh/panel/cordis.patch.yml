@@ -1,0 +1,4 @@
+# 面板本体全在浏览器那边（client.js）；这一行只是让 dsh 认得这个包、把它交给网页。
+- insert:
+    - id: vibe-learning-panel
+      name: '@local/vibe-learning-panel'

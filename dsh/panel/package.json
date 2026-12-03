@@ -1,0 +1,25 @@
+{
+  "name": "@local/vibe-learning-panel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "在 dsh 的网页里挂一个「学习」面板：左侧栏一个图标，点开是和 dsh 对话界面一样的壳，回答由本机的 Vibe Learning 服务边讲边画。",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}

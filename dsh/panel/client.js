@@ -1,0 +1,553 @@
+// dsh 网页里的「学习」面板：左侧栏一个图标，点开是和 dsh 对话界面一样的壳。
+// 回答由本机的 Vibe Learning 服务给（默认 http://127.0.0.1:4178），一段一段流回来，画图就是内联的 SVG。
+// 这个文件是手写的浏览器 bundle（不要 build）：dsh 的网页只认 window.__ModuleLoader__ 注册的 factory。
+window.__ModuleLoader__.load({
+  id: '@local/vibe-learning-panel',
+  factory(require) {
+    const React = require('react');
+    const h = React.createElement;
+    const { useState, useEffect, useRef, useCallback } = React;
+
+    // 侧栏图标和主面板共用的 id：点图标就是切到这个面板
+    const PANEL_ID = 'vibe-learning';
+    const DEFAULT_API = 'http://127.0.0.1:4178';
+    const LS_API = 'vl:panel:api';
+    const LS_SLUG = 'vl:panel:slug';
+
+    // ---------- 样式 ----------
+    // 尽量吃 dsh 自己的 --dsw-* 变量，缺了就退回这套兜底色，跟着深色主题走
+    const CSS = `
+.vlp{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font-family:var(--dsh-font-family-text-default,var(--dsw-font-family,system-ui,sans-serif));overflow:hidden}
+.vlp *{box-sizing:border-box}
+.vlp-head{flex:none;display:flex;align-items:center;gap:8px;height:60px;padding:0 18px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06))}
+.vlp-title{flex:1;min-width:0;font:var(--dsw-font-s-strong-14,600 14px/22px system-ui);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vlp-btn{flex:none;height:32px;padding:0 12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+.vlp-btn:hover{background:var(--dsw-alias-button-ghost-active-fill,rgba(0,0,0,.05))}
+.vlp-btn:disabled{opacity:.4;cursor:default}
+.vlp-sel{flex:none;max-width:240px;height:32px;padding:0 8px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));background:var(--dsw-specific-input-major,#f5f6f7);color:inherit;font:inherit;font-size:13px;cursor:pointer}
+.vlp-flow{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+.vlp-col{max-width:840px;margin:0 auto;padding:28px 44px 24px;display:flex;flex-direction:column;gap:18px}
+.vlp-user{align-self:flex-end;max-width:76%;padding:10px 16px;border-radius:22px;font-size:15px;line-height:24px;white-space:pre-wrap;background:var(--dsw-specific-bubble,#eff6ff)}
+.vlp-ai{font-size:15px;line-height:26px}
+.vlp-ai p{margin:0 0 12px}
+.vlp-ai p:last-child{margin-bottom:0}
+.vlp-ai strong{font-weight:600}
+.vlp-ai code{padding:1px 5px;border-radius:5px;background:var(--dsw-alias-markdown-code-block,rgba(0,0,0,.05));font-family:ui-monospace,Consolas,monospace;font-size:13px}
+.vlp-ai pre{margin:0 0 12px;padding:12px 14px;border-radius:12px;overflow:auto;background:var(--dsw-alias-markdown-code-block,rgba(0,0,0,.05));font-size:13px;line-height:20px}
+.vlp-ai pre code{padding:0;background:none}
+.vlp-ai a{color:var(--dsw-alias-brand-text,#2563eb)}
+.vlp-view{margin:4px 0 16px;padding:10px 12px 12px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.08));border-radius:14px;background:var(--dsw-alias-bg-base,#fff)}
+.vlp-view-t{margin:4px 4px 8px;font-size:13px;font-weight:600;color:var(--dsw-alias-label-secondary,#5f6368)}
+.vlp-view svg{display:block;width:100%;height:auto}
+.vlp-wait{display:flex;align-items:center;gap:8px;padding:14px 16px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.08));border-radius:14px;font-size:13px;color:var(--dsw-alias-label-secondary,#5f6368)}
+.vlp-dot{width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-brand-primary,#2563eb);animation:vlp-pulse 1.4s ease-in-out infinite}
+@keyframes vlp-pulse{0%,100%{opacity:.25;transform:scale(.8)}50%{opacity:1;transform:scale(1)}}
+.vlp-err{padding:12px 14px;border-radius:12px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));background:var(--dsw-alias-bg-l2,#fafafa);font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary,#5f6368)}
+.vlp-foot{flex:none;padding:0 44px 18px;max-width:840px;margin:0 auto;width:100%}
+.vlp-box{display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:24px;border:1px solid var(--dsw-alias-border-l2-darkmode-thin,rgba(0,0,0,.1));background:var(--dsw-specific-input-major,#f5f6f7)}
+.vlp-ta{width:100%;min-height:44px;max-height:220px;resize:none;border:0;outline:0;background:transparent;color:inherit;font:inherit;font-size:15px;line-height:24px;padding:2px 4px}
+.vlp-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.vlp-hint{font-size:12px;color:var(--dsw-alias-label-tertiary,#8a8f98)}
+.vlp-send{width:34px;height:34px;border-radius:50%;border:0;display:grid;place-items:center;cursor:pointer;background:var(--dsw-alias-button-primary-fill,#1a1a1a);color:var(--dsw-static-neutral-bluish-00,#fff)}
+.vlp-send:disabled{opacity:.35;cursor:default}
+.vlp-send svg{width:16px;height:16px}
+.vlp-stop{background:var(--dsw-alias-button-primary-fill,#1a1a1a)}
+.vlp-center{flex:1;display:grid;place-items:center;padding:24px;text-align:center}
+.vlp-welcome{max-width:520px}
+.vlp-welcome h2{margin:0 0 8px;font-size:20px;line-height:28px}
+.vlp-welcome p{margin:0 0 18px;font-size:13px;line-height:21px;color:var(--dsw-alias-label-secondary,#5f6368)}
+.vlp-card{padding:16px;border-radius:16px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.08));background:var(--dsw-alias-bg-l2,#fafafa);text-align:left}
+.vlp-loading{padding:24px;text-align:center;font-size:13px;color:var(--dsw-alias-label-secondary,#5f6368)}
+`;
+
+    function ensureStyle() {
+      if (document.getElementById('vlp-style')) return;
+      const el = document.createElement('style');
+      el.id = 'vlp-style';
+      el.textContent = CSS;
+      document.head.appendChild(el);
+    }
+
+    // ---------- 跟本机服务说话 ----------
+    const api = () => (localStorage.getItem(LS_API) || DEFAULT_API).replace(/\/+$/, '');
+    const setApi = (v) => localStorage.setItem(LS_API, v.replace(/\/+$/, ''));
+
+    function failText(e) {
+      if (e && e.code) return e.message;
+      if (e && e.name === 'AbortError') return '已停止';
+      return '连不上本机的 Vibe Learning 服务（' + api() + '）。先双击桌面上的 Vibe Learning，或者在 dsh 里让它打开学习页。';
+    }
+
+    async function getJson(url) {
+      let res;
+      try {
+        res = await fetch(url, { cache: 'no-store' });
+      } catch {
+        const e = new Error('连不上本机的 Vibe Learning 服务（' + api() + '）。先打开一次 Vibe Learning。');
+        e.code = 'service_down';
+        throw e;
+      }
+      if (!res.ok) {
+        const e = new Error('服务说：' + res.status + ' ' + res.statusText);
+        e.code = 'http_' + res.status;
+        throw e;
+      }
+      return res.json();
+    }
+
+    // 一行一个 JSON：把已经写完的行解析成块，最后一行没写完就等下一次
+    function parseBlocks(raw) {
+      const out = [];
+      for (const line of String(raw || '').split('\n')) {
+        const s = line.trim();
+        if (!s) continue;
+        let o;
+        try { o = JSON.parse(s); } catch { continue; }
+        if (!o || typeof o !== 'object') continue;
+        if (o.t === 'text' && typeof o.md === 'string') out.push(o);
+        else if (o.t === 'view') out.push(o);
+      }
+      return out;
+    }
+    const blocksToText = (blocks) => blocks.map((b) => (b.t === 'text' ? b.md : (b.title || '') + '\n' + (b.alt || ''))).join('\n\n');
+
+    // 图是模型写的 SVG，进来之后把能跑脚本的地方掐掉
+    function sanitizeSvg(svg) {
+      return String(svg || '')
+        .replace(/<script[\s\S]*?<\/script>/gi, '')
+        .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+        .replace(/javascript:/gi, '');
+    }
+
+    // ---------- 轻量 Markdown ----------
+    function inline(text, keyBase) {
+      const nodes = [];
+      const re = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\)|\*[^*]+\*)/g;
+      let last = 0;
+      let m;
+      let i = 0;
+      while ((m = re.exec(text))) {
+        if (m.index > last) nodes.push(text.slice(last, m.index));
+        const tok = m[0];
+        if (tok.startsWith('**')) nodes.push(h('strong', { key: keyBase + '-b' + i++ }, tok.slice(2, -2)));
+        else if (tok.startsWith('`')) nodes.push(h('code', { key: keyBase + '-c' + i++ }, tok.slice(1, -1)));
+        else if (tok.startsWith('[')) {
+          const mm = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(tok);
+          nodes.push(h('a', { key: keyBase + '-a' + i++, href: mm ? mm[2] : '#', target: '_blank', rel: 'noreferrer' }, mm ? mm[1] : tok));
+        } else nodes.push(h('em', { key: keyBase + '-i' + i++ }, tok.slice(1, -1)));
+        last = m.index + tok.length;
+      }
+      if (last < text.length) nodes.push(text.slice(last));
+      return nodes;
+    }
+
+    function Markdown({ text }) {
+      const out = [];
+      const parts = String(text || '').split(/```/);
+      parts.forEach((part, pi) => {
+        if (pi % 2 === 1) {
+          const body = part.replace(/^[a-zA-Z0-9+-]*\n/, '');
+          out.push(h('pre', { key: 'code' + pi }, h('code', null, body.replace(/\n$/, ''))));
+          return;
+        }
+        for (const para of part.split(/\n{2,}/)) {
+          const s = para.trim();
+          if (!s) continue;
+          out.push(h('p', { key: 'p' + pi + '-' + out.length }, inline(s, 'p' + pi + '-' + out.length)));
+        }
+      });
+      return h('div', { className: 'vlp-ai' }, out);
+    }
+
+    function View({ block }) {
+      return h('div', { className: 'vlp-view' },
+        block.title ? h('div', { className: 'vlp-view-t' }, block.title) : null,
+        h('div', { dangerouslySetInnerHTML: { __html: sanitizeSvg(block.svg) } }));
+    }
+
+    const ICON_SEND = 'M3 11.5 18 4l-7 14-1.6-5.6L3 11.5Z';
+    const ICON_STOP = 'M5 5h12v12H5z';
+
+    // ---------- 时间 ----------
+    function useTicker(active) {
+      const [, setN] = useState(0);
+      useEffect(() => {
+        if (!active) return undefined;
+        const t = setInterval(() => setN((n) => n + 1), 500);
+        return () => clearInterval(t);
+      }, [active]);
+    }
+
+    function NavIcon({ size = 16 }) {
+      return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+        h('rect', { x: 1.5, y: 2.5, width: 13, height: 10, rx: 2.5, stroke: 'currentColor', strokeWidth: 1.3 }),
+        h('path', { d: 'M6 12.5 4.5 14.5v-2', stroke: 'currentColor', strokeWidth: 1.3, strokeLinejoin: 'round' }),
+        h('circle', { cx: 5.5, cy: 7, r: 1.1, fill: 'currentColor' }),
+        h('circle', { cx: 8, cy: 9, r: 1.1, fill: 'currentColor' }),
+        h('circle', { cx: 10.5, cy: 6, r: 1.1, fill: 'currentColor' }));
+    }
+
+    // ---------- 面板 ----------
+    function Panel() {
+      const [boot, setBoot] = useState('loading'); // loading | ok | error
+      const [bootErr, setBootErr] = useState('');
+      const [topics, setTopics] = useState([]);
+      const [slug, setSlug] = useState(localStorage.getItem(LS_SLUG) || '');
+      const [topic, setTopic] = useState(null);
+      const [msgs, setMsgs] = useState([]);
+      const [busy, setBusy] = useState(false);
+      const [creating, setCreating] = useState(false);
+      const [draft, setDraft] = useState('');
+      const flowRef = useRef(null);
+      const abortRef = useRef(null);
+      const rawRef = useRef('');
+      const flushRef = useRef(0);
+      const pendingAsk = useRef('');
+      const sticky = useRef(true);
+
+      const streaming = busy;
+      useTicker(streaming);
+
+      // 滚到底：只有用户本来就贴着底部时才跟
+      const toBottom = useCallback((force) => {
+        const el = flowRef.current;
+        if (!el) return;
+        if (force || sticky.current) el.scrollTop = el.scrollHeight;
+      }, []);
+
+      useEffect(() => { toBottom(true); }, [slug, msgs.length, toBottom]);
+
+      // 打开时先问服务：有哪些学习项目
+      useEffect(() => {
+        let alive = true;
+        (async () => {
+          try {
+            const d = await getJson(api() + '/api/home');
+            if (!alive) return;
+            const list = Array.isArray(d.topics) ? d.topics : [];
+            setTopics(list);
+            setBoot('ok');
+            const want = list.some((t) => t.slug === slug) ? slug : (list[0] ? list[0].slug : '');
+            if (want !== slug) {
+              setSlug(want);
+              if (want) localStorage.setItem(LS_SLUG, want);
+            }
+          } catch (e) {
+            if (!alive) return;
+            setBoot('error');
+            setBootErr(failText(e));
+          }
+        })();
+        return () => { alive = false; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, []);
+
+      // 换项目：拿标题和以前问过的
+      useEffect(() => {
+        if (!slug) { setTopic(null); setMsgs([]); return undefined; }
+        let alive = true;
+        (async () => {
+          try {
+            const [t, col] = await Promise.all([
+              getJson(api() + '/' + slug + '/api/topic'),
+              getJson(api() + '/' + slug + '/api/col?col=qa'),
+            ]);
+            if (!alive) return;
+            setTopic(t.topic || null);
+            const docs = (col.docs || []).map((d) => d.data || d).filter((d) => d && d.blocks);
+            docs.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+            const next = [];
+            for (const d of docs) {
+              if (d.q) next.push({ role: 'user', text: d.q });
+              next.push({ role: 'assistant', blocks: d.blocks, model: '' });
+            }
+            setMsgs(next);
+            const fireAsk = () => {
+              const ask = pendingAsk.current;
+              pendingAsk.current = '';
+              if (ask) setTimeout(() => ask_(ask), 50);
+            };
+            // 刚开的项目还在开题：等它把标题和思路写好，再问第一句
+            if (t.topic && t.topic.preparing) {
+              const timer = setInterval(async () => {
+                try {
+                  const hd = await getJson(api() + '/api/home');
+                  if (!alive) return;
+                  const one = (hd.topics || []).find((x) => x.slug === slug);
+                  setTopics(hd.topics || []);
+                  if (one && !one.preparing) {
+                    clearInterval(timer);
+                    const tt = await getJson(api() + '/' + slug + '/api/topic');
+                    if (!alive) return;
+                    setTopic(tt.topic || null);
+                    fireAsk();
+                  }
+                } catch { /* 服务忙，下一轮再试 */ }
+              }, 1500);
+              return () => { alive = false; clearInterval(timer); };
+            }
+            fireAsk();
+          } catch (e) {
+            if (!alive) return;
+            setBoot('error');
+            setBootErr(failText(e));
+          }
+        })();
+        return () => { alive = false; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [slug]);
+
+      const patchLast = (fn) => setMsgs((prev) => {
+        if (!prev.length) return prev;
+        const out = prev.slice();
+        out[out.length - 1] = fn(out[out.length - 1]);
+        return out;
+      });
+
+      // 问一句：把整段对话发给服务，一行一行读回来
+      const ask_ = useCallback(async (q) => {
+        const question = String(q || '').trim();
+        if (!question || busy) return;
+        setDraft('');
+        setBusy(true);
+        sticky.current = true;
+        rawRef.current = '';
+        const history = [];
+        for (const m of msgs) {
+          if (m.role === 'user') history.push({ role: 'user', content: m.text });
+          else if (m.blocks) history.push({ role: 'assistant', content: blocksToText(m.blocks) });
+        }
+        history.push({ role: 'user', content: question });
+        setMsgs((prev) => [...prev, { role: 'user', text: question }, { role: 'assistant', raw: '', status: '在想', started: Date.now() }]);
+
+        const ac = new AbortController();
+        abortRef.current = ac;
+        const flush = () => {
+          flushRef.current = 0;
+          const raw = rawRef.current;
+          patchLast((m) => (m.role === 'assistant' ? { ...m, raw } : m));
+        };
+        const bump = () => {
+          if (flushRef.current) return;
+          flushRef.current = setTimeout(flush, 90);
+        };
+
+        try {
+          const res = await fetch(api() + '/' + slug + '/api/ask', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ turns: history, tools: true }),
+            signal: ac.signal,
+          });
+          if (!res.ok || !res.body) {
+            let msg = '服务说：' + res.status;
+            try { const j = await res.json(); if (j && j.error) msg = j.error; } catch { /* 没有 JSON */ }
+            throw new Error(msg);
+          }
+          const reader = res.body.getReader();
+          const dec = new TextDecoder();
+          let buf = '';
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += dec.decode(value, { stream: true });
+            let nl;
+            while ((nl = buf.indexOf('\n')) >= 0) {
+              const line = buf.slice(0, nl).trim();
+              buf = buf.slice(nl + 1);
+              if (!line) continue;
+              let ev;
+              try { ev = JSON.parse(line); } catch { continue; }
+              if (typeof ev.delta === 'string') { rawRef.current += ev.delta; bump(); continue; }
+              if (ev.status !== undefined) {
+                patchLast((m) => (m.role === 'assistant' ? { ...m, status: ev.status || '在想' } : m));
+                if (ev.reset) { rawRef.current = ''; bump(); }
+                continue;
+              }
+              if (ev.done) {
+                rawRef.current = ev.text || rawRef.current;
+                flush();
+                patchLast((m) => (m.role === 'assistant' ? { ...m, status: '', model: ev.model } : m));
+                continue;
+              }
+              if (ev.error) {
+                flush();
+                patchLast((m) => (m.role === 'assistant' ? { ...m, status: '', error: errorText(ev.error, ev.message) } : m));
+              }
+            }
+          }
+          flush();
+        } catch (e) {
+          flush();
+          if (e && e.name === 'AbortError') {
+            patchLast((m) => (m.role === 'assistant' ? { ...m, status: '', stopped: true } : m));
+          } else {
+            patchLast((m) => (m.role === 'assistant' ? { ...m, status: '', error: failText(e) } : m));
+          }
+        } finally {
+          if (flushRef.current) clearTimeout(flushRef.current);
+          flushRef.current = 0;
+          abortRef.current = null;
+          setBusy(false);
+          toBottom(true);
+        }
+      }, [busy, msgs, slug, toBottom]);
+
+      const stop = () => { if (abortRef.current) abortRef.current.abort(); };
+
+      // 新开一个学习项目，开好题之后自动问第一句
+      const create = useCallback(async (q) => {
+        const question = String(q || '').trim();
+        if (!question) return;
+        setCreating(true);
+        try {
+          const res = await fetch(api() + '/api/new', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ q: question }),
+          });
+          if (!res.ok) throw new Error('服务说：' + res.status);
+          const j = await res.json();
+          const next = j && j.slug;
+          if (!next) throw new Error('没拿到新项目的名字');
+          pendingAsk.current = question;
+          setDraft('');
+          setTopics((prev) => [{ slug: next, title: '正在开题…', preparing: true }, ...prev]);
+          setSlug(next);
+          localStorage.setItem(LS_SLUG, next);
+        } catch (e) {
+          pendingAsk.current = '';
+          setBootErr(failText(e));
+          setBoot('error');
+        } finally {
+          setCreating(false);
+        }
+      }, []);
+
+      const onScroll = () => {
+        const el = flowRef.current;
+        if (!el) return;
+        sticky.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+      };
+
+      const send = () => ask_(draft);
+
+      // ---- 各种界面 ----
+      if (boot === 'loading') return h('div', { className: 'vlp' }, h('div', { className: 'vlp-loading' }, '正在连本机的 Vibe Learning…'));
+
+      if (boot === 'error') {
+        return h('div', { className: 'vlp' },
+          h('div', { className: 'vlp-head' }, h('div', { className: 'vlp-title' }, '学习')),
+          h('div', { className: 'vlp-center' },
+            h('div', { className: 'vlp-welcome' },
+              h('h2', null, '连不上 Vibe Learning'),
+              h('p', null, bootErr),
+              h('div', { className: 'vlp-card' },
+                h('p', { style: { marginBottom: 10 } }, '服务地址'),
+                h('input', {
+                  defaultValue: api(),
+                  className: 'vlp-ta',
+                  style: { border: '1px solid rgba(0,0,0,.12)', borderRadius: 10, padding: '8px 10px', minHeight: 0 },
+                  onKeyDown: (e) => { if (e.key === 'Enter') { setApi(e.currentTarget.value); location.reload(); } },
+                }),
+                h('div', { style: { marginTop: 10, display: 'flex', gap: 8 } },
+                  h('button', { className: 'vlp-btn', onClick: () => location.reload() }, '重试'),
+                  h('button', { className: 'vlp-btn', onClick: () => window.open(api(), '_blank') }, '在浏览器里打开'))))));
+      }
+
+      const header = h('div', { className: 'vlp-head' },
+        h('div', { className: 'vlp-title' }, topic ? topic.title : '学习'),
+        topics.length > 1 ? h('select', {
+          className: 'vlp-sel',
+          value: slug,
+          onChange: (e) => { setSlug(e.target.value); localStorage.setItem(LS_SLUG, e.target.value); },
+        }, topics.map((t) => h('option', { key: t.slug, value: t.slug }, (t.preparing ? '开题中 · ' : '') + (t.title || t.slug)))) : null,
+        h('button', { className: 'vlp-btn', onClick: () => { setCreating(false); setSlug(''); setTopic(null); setMsgs([]); } }, '新的'),
+        slug ? h('button', { className: 'vlp-btn', onClick: () => window.open(api() + '/' + slug + '/', '_blank') }, '打开页面') : null);
+
+      if (!slug) {
+        return h('div', { className: 'vlp' }, header,
+          h('div', { className: 'vlp-center' },
+            h('div', { className: 'vlp-welcome' },
+              h('h2', null, '想学点什么？'),
+              h('p', null, '问一句就行。它会边讲边画，画出来的图能存下来，下次接着聊。'),
+              h('div', { className: 'vlp-card' },
+                h('textarea', {
+                  className: 'vlp-ta',
+                  placeholder: '比如：为什么天空是蓝的？',
+                  value: draft,
+                  onChange: (e) => setDraft(e.target.value),
+                  onKeyDown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); create(draft); } },
+                }),
+                h('div', { style: { display: 'flex', justifyContent: 'flex-end', marginTop: 8 } },
+                  h('button', { className: 'vlp-btn', disabled: creating || !draft.trim(), onClick: () => create(draft) }, creating ? '在开题…' : '开始学'))))));
+      }
+
+      const list = msgs.map((m, i) => {
+        if (m.role === 'user') return h('div', { key: 'u' + i, className: 'vlp-user' }, m.text);
+        const blocks = parseBlocks(m.raw);
+        const waiting = m.status && !blocks.length;
+        return h('div', { key: 'a' + i },
+          blocks.map((b, bi) => (b.t === 'view'
+            ? h(View, { key: 'v' + bi, block: b })
+            : h(Markdown, { key: 't' + bi, text: b.md }))),
+          waiting ? h('div', { className: 'vlp-wait' },
+            h('span', { className: 'vlp-dot' }),
+            h('span', null, m.status + (m.started ? ' · ' + Math.max(1, Math.round((Date.now() - m.started) / 1000)) + ' 秒' : ''))) : null,
+          m.error ? h('div', { className: 'vlp-err' }, m.error) : null,
+          m.stopped ? h('div', { className: 'vlp-hint' }, '已停止') : null);
+      });
+
+      return h('div', { className: 'vlp' }, header,
+        h('div', { className: 'vlp-flow', ref: flowRef, onScroll },
+          h('div', { className: 'vlp-col' },
+            msgs.length ? list : h('div', { className: 'vlp-ai' },
+              h('p', null, topic && topic.scope ? topic.scope : '直接问吧，比如「为什么会打雷」；也可以点左上角「打开页面」看完整学习页。')))),
+        h('div', { className: 'vlp-foot' },
+          h('div', { className: 'vlp-box' },
+            h('textarea', {
+              className: 'vlp-ta',
+              placeholder: busy ? '回答中…' : '想到什么就问',
+              value: draft,
+              onChange: (e) => setDraft(e.target.value),
+              onKeyDown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } },
+            }),
+            h('div', { className: 'vlp-row' },
+              h('span', { className: 'vlp-hint' }, busy ? '在想…点方框停止' : 'Enter 发送 · Shift+Enter 换行'),
+              h('button', {
+                className: 'vlp-send' + (busy ? ' vlp-stop' : ''),
+                onClick: busy ? stop : send,
+                disabled: !busy && !draft.trim(),
+                title: busy ? '停止' : '发送',
+              }, h('svg', { viewBox: '0 0 24 24', fill: 'none' },
+                h('path', { d: busy ? ICON_STOP : ICON_SEND, fill: 'currentColor' })))))));
+    }
+
+    function errorText(code, message) {
+      const t = {
+        no_cli: '这台电脑上找不到 dsh 命令，回答的 AI 起不来。',
+        service_down: '连不上本机的 Vibe Learning 服务。',
+        session_expired: 'dsh 还没有可用的凭证（密钥），先把这个修好再问。',
+        network: '回答的 AI 连不上网，稍后再试。',
+        rate_limited: 'dsh 现在太忙，等一会儿再问。',
+        prompt_too_large: '这段对话太长了，开一个新话题继续。',
+        cancelled: '已停止',
+      }[code];
+      return t || message || '回答的 AI 出了点问题（' + (code || 'unknown') + '）。';
+    }
+
+    return {
+      name: 'vibe-learning-panel',
+      inject: ['slots'],
+      apply(ctx) {
+        ensureStyle();
+        // 侧栏图标：点它 dsh 自己会把主面板切过来（不用我们写 onClick）
+        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register(
+          { name: 'sidebar.panellist', id: PANEL_ID, order: 30, label: '学习' }, NavIcon));
+        // 主面板：id 和上面那个必须是同一个字符串
+        ctx.slots.inject('main', () => ctx.slots.register(
+          { name: 'main', key: PANEL_ID }, Panel));
+      },
+    };
+  },
+});

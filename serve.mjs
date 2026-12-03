@@ -26,6 +26,10 @@ const PORT = Number(process.env.VIBE_LEARNING_PORT || process.env.VISUAL_LEARNIN
 const HOST = '127.0.0.1';
 const BASE = `http://${HOST}:${PORT}`;
 const ALLOWED_HOSTS = [`${HOST}:${PORT}`, `localhost:${PORT}`];
+// 除了自己的页面，还允许 dsh 的网页（默认 3080）直接来取数据和提问：
+// 那边挂着一个「学习」面板，和这个服务不是同一个源，浏览器会先问跨源许可。
+const ALLOWED_ORIGINS = `${BASE},http://localhost:${PORT},${process.env.VIBE_LEARNING_ORIGINS || 'http://127.0.0.1:3080,http://localhost:3080'}`
+  .split(',').map((o) => o.trim()).filter(Boolean);
 const LOG_FILE = path.join(ROOT, 'server.log');
 const SELF = fileURLToPath(import.meta.url);
 const APP = 'vibe-learning';
@@ -133,8 +137,19 @@ function serve() {
 async function handle(req, res) {
   // 只认本机地址，挡住借别的网站或 DNS 重绑定来调这个服务
   if (!ALLOWED_HOSTS.includes(req.headers.host)) return json(res, 403, { error: 'host' });
+  // dsh 的网页（3080）是另一个源，单独放行；预检请求直接放行
+  const origin = req.headers.origin;
+  const crossed = origin !== undefined && ALLOWED_ORIGINS.includes(origin);
+  if (crossed) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Max-Age', '600');
+  }
+  if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   if (req.method !== 'GET') {
-    if (!ALLOWED_HOSTS.some((h) => req.headers.origin === 'http://' + h)) return json(res, 403, { error: 'origin' });
+    if (!crossed && !ALLOWED_HOSTS.some((h) => origin === 'http://' + h)) return json(res, 403, { error: 'origin' });
     if (req.method !== 'DELETE' && !String(req.headers['content-type'] ?? '').startsWith('application/json')) return json(res, 415, { error: 'type' });
   }
   const url = new URL(req.url, BASE);

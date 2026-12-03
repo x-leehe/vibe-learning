@@ -53,6 +53,8 @@ pwsh -File "$env:USERPROFILE\.dsh\skills\vibe-learning\win\install.ps1"
 
 装好会打开首页，桌面和开始菜单里各多一个「Vibe Learning」。回答用哪个模型、想不想让它多想一会儿，改 `dsh\vibe.patch.yml` 里的 `model` 和 `reasoningEffort`（默认 `deepseek-v4-pro` + `off`，一答十几秒）。
 
+想在 dsh 自己的网页里学，装上那个面板就行（只装一次）：`dsh plugin --profile web add "C:\...\vibe-learning\dsh\panel"`，然后刷新 `http://127.0.0.1:3080`，左边栏会多一个「学习」图标，点开是同样的对话界面，只是长在 dsh 里面。
+
 ## 怎么用
 
 - **打开**：点桌面上的「Vibe Learning」（「应用程序」里也有，可以拖到程序坞），或者在 Claude Code 里打 `/vibe-learning`。
