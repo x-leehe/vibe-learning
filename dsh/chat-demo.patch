@@ -1,3 +1,32 @@
+diff --git a/src/app/theme.ts b/src/app/theme.ts
+index f0e312b..59d77d8 100644
+--- a/src/app/theme.ts
++++ b/src/app/theme.ts
+@@ -61,7 +61,24 @@ const syncTheme = () => {
+ }
+ 
+ /** 首屏渲染前同步应用一次，之后随主题设置与系统深浅色变化更新 */
++/** 外层（dsh 面板）切换深浅色时，跟着变 */
++const listenParentTheme = () => {
++  window.addEventListener('message', (event) => {
++    const data = event.data as { type?: string; theme?: Theme; locale?: 'zh' | 'en' } | null
++    if (!data) return
++    if (data.type === 'vl:theme' && (data.theme === 'light' || data.theme === 'dark')) {
++      const current = useSettings.getState()
++      if (current.themePreference !== data.theme) useSettings.setState({ themePreference: data.theme })
++    }
++    if (data.type === 'vl:lang' && (data.locale === 'zh' || data.locale === 'en')) {
++      const next = data.locale === 'zh' ? 'zh-CN' : 'en-US'
++      if (useSettings.getState().locale !== next) useSettings.setState({ locale: next })
++    }
++  })
++}
++
+ export const setupTheme = () => {
++  listenParentTheme();
+   syncTheme()
+   if (document.readyState !== 'complete') {
+     window.addEventListener('load', syncPageBackground, { once: true })
 diff --git a/src/components/base/icons.tsx b/src/components/base/icons.tsx
 index f1726d4..69184b2 100644
 --- a/src/components/base/icons.tsx
@@ -160,6 +189,48 @@ index e943bd5..b4bb7b3 100644
    return (
      <a href={url} title={node.title ?? ''} target="_blank" rel="noreferrer">
        {url}
+diff --git a/src/components/settings/SettingsDialog.tsx b/src/components/settings/SettingsDialog.tsx
+index 8032733..1d26f93 100644
+--- a/src/components/settings/SettingsDialog.tsx
++++ b/src/components/settings/SettingsDialog.tsx
+@@ -35,6 +35,7 @@ import { Select } from '../base/Select.js'
+ import { showToast } from '../base/toastState.js'
+ import { ApiKeyConfirm, ApiKeyField, useApiKeyEditor } from './ApiKeyField.js'
+ import { closeSettings, useSettingsDialog, type SettingsSection } from './settingsDialogState.js'
++import { vlEmbed } from '../../services/settings.js'
+ import styles from './Settings.module.css'
+ 
+ /**
+@@ -64,7 +65,10 @@ const SettingsContent = ({
+   const t = useTranslate()
+   const isMobile = useIsMobile()
+   // 打开时按调用方指定的分组选中，之后在弹窗内切换
+-  const [section, setSection] = useState(() => useSettingsDialog.getState().section)
++  // 嵌在 dsh 面板里时，主题/语言由外层决定，这里只留数据那一组
++  const [section, setSection] = useState<SettingsSection>(() =>
++    vlEmbed.embed ? 'data' : useSettingsDialog.getState().section
++  )
+   // 切换分组不丢失正在输入的 API Key
+   const apiKeyEditor = useApiKeyEditor()
+   const historyDelete = useHistoryDelete()
+@@ -85,7 +89,7 @@ const SettingsContent = ({
+         }}
+       >
+         <div role="tablist" className={styles.navigation}>
+-          {sections.map((item) => (
++          {(vlEmbed.embed ? sections.filter((item) => item.value === 'data') : sections).map((item) => (
+             <button
+               key={item.value}
+               type="button"
+@@ -109,7 +113,7 @@ const SettingsContent = ({
+             </>
+           ) : (
+             <>
+-              <ApiKeyField editor={apiKeyEditor} />
++              {vlEmbed.embed ? null : <ApiKeyField editor={apiKeyEditor} />}
+               <ImportHistory historyImport={historyImport} disabled={historyBusy} />
+               <ExportHistory disabled={historyBusy} />
+               <SettingCell
 diff --git a/src/components/settings/settingsDialogState.ts b/src/components/settings/settingsDialogState.ts
 index 8435577..58d86b3 100644
 --- a/src/components/settings/settingsDialogState.ts
@@ -332,3 +403,34 @@ index 5f6883c..482fb92 100644
      },
      body: JSON.stringify({ ...body, stream: true }),
      signal,
+diff --git a/src/services/settings.ts b/src/services/settings.ts
+index 078543b..7ffdd0b 100644
+--- a/src/services/settings.ts
++++ b/src/services/settings.ts
+@@ -87,11 +87,24 @@ const initialThemePreference = (): ThemePreference => {
+ /** 未保存过时使用服务端默认音色 stella（海星） */
+ const initialTtsVoice = (): TtsVoice => (read(KEYS.ttsVoice) === 'tide' ? 'tide' : 'stella')
+ 
++/** 面板里嵌着打开时（?embed=1&theme=dark&lang=zh），主题和语言由外层 dsh 决定，别让用户再选一遍 */
++export const vlEmbed = (() => {
++  if (typeof window === 'undefined') return { embed: false, theme: null as 'light' | 'dark' | null, locale: null as Locale | null }
++  const params = new URLSearchParams(window.location.search)
++  const theme = params.get('theme')
++  const lang = params.get('lang')
++  return {
++    embed: params.has('embed'),
++    theme: theme === 'light' || theme === 'dark' ? (theme as ThemePreference) : null,
++    locale: lang === 'zh' ? ('zh-CN' as Locale) : lang === 'en' ? ('en-US' as Locale) : null,
++  }
++})()
++
+ export const useSettings = create<Settings>(() => ({
+   apiKey: read(KEYS.apiKey),
+-  locale: initialLocale(),
++  locale: vlEmbed.locale ?? initialLocale(),
+   location: initialLocation(),
+-  themePreference: initialThemePreference(),
++  themePreference: vlEmbed.theme ?? initialThemePreference(),
+   ttsVoice: initialTtsVoice(),
+   thinking: read(KEYS.thinking) === 'true',
+   search: read(KEYS.search) === 'true',

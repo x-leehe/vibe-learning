@@ -11,6 +11,8 @@ window.__ModuleLoader__.load({
     // 侧栏图标和主面板共用的 id：点图标就是切到这个面板
     const PANEL_ID = 'vibe-learning';
     const DEFAULT_API = 'http://127.0.0.1:4178';
+// 面板 iframe 的主题监听只在挂载时建一个，卸载/重渲染时先拆掉旧的
+let vlThemeStop = () => {};
 // dsh 的 layout 服务（apply 里注入后填上）；面板顶栏的「回到会话」用它切回原生会话
 let layoutRef = null;
 let setZoomRef = null;
@@ -659,10 +661,30 @@ let setZoomRef = null;
 
       // 学习界面现在就是 chat-demo 那个完整实现（自己的会话列表、输入框、图、深浅色），
       // 这套两列的旧界面留着当备忘；下面直接把它装进面板。
+      // 学习界面跟着 dsh 的深浅色走：dsh 在 body 上挂 data-ds-dark-theme。
+      // 不用 hook——这个组件前面有提前 return 的分支，加 hook 会踩「hooks 数量变化」的坑。
+      const readDark = () => document.body.hasAttribute('data-ds-dark-theme');
+      const watchTheme = (frame) => {
+        if (!frame) return () => {};
+        const push = () =>
+          frame.contentWindow?.postMessage({ type: 'vl:theme', theme: readDark() ? 'dark' : 'light' }, '*');
+        const observer = new MutationObserver(push);
+        observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] });
+        frame.addEventListener('load', push);
+        return () => {
+          observer.disconnect();
+          frame.removeEventListener('load', push);
+        };
+      };
+      const src = api() + '/app/?embed=1&lang=zh&theme=' + (readDark() ? 'dark' : 'light');
       return h('div', { className: 'vlp vlp-page' },
         h('iframe', {
+          ref: (el) => {
+            vlThemeStop();
+            vlThemeStop = watchTheme(el);
+          },
           className: 'vlp-frame',
-          src: api() + '/app/',
+          src,
           title: 'Vibe Learning',
           allow: 'clipboard-write; clipboard-read',
         }));
