@@ -110,12 +110,16 @@ dsh 这边的几个坑，改之前先知道：
 dsh plugin --profile web add "C:/path/to/vibe-learning/dsh/panel"
 ```
 
+（`win/install.ps1` 会顺手跑这一句；不想装面板加 `-NoPanel`，装不上也只是警告，不影响外面的学习页。）
+
 `dsh plugin add` 会把它 link 进 `%USERPROFILE%\.dsh\profiles\web`，并因为 `package.json` 里声明了 `dsh.bundle` 而自动写进 `dsh.profile.bundles`；改完 `client.js` 不用重装，刷新 dsh 网页即可（`dsh-hmr` 会盯 `profiles/web/package.json` 和 patch）。
 
 它是纯客户端插件，三个文件：`package.json`（`dsh.client {platform:'web'}` + `dsh.bundle.patch`）、`cordis.patch.yml`（一条 `insert`）、`client.js`（手写 bundle，`window.__ModuleLoader__.load({id, factory(require){ … }})`，只 `require('react')`）。注册两个席位：`sidebar.panellist` 放图标（`id` + `label:'学习'`），`main` 放面板（同一个 `id` 作 `key`）——dsh 里侧栏项和主面板靠同一个 id 配对，点图标会自动 `selectPanel(id)`，不用自己写点击。
 
 几条踩过的坑：
 
+- 面板问话不能只发「历史 + 问题」：回答格式（`answer-spec.md`）是页面自己拼进 prompt 的，服务端不会替你加（`ask()` 只有 `flatten(turns)`）。所以 `serve.mjs` 多开了一个 `GET /api/spec` 把 `answer-spec.md` 原文交出来，面板打开时取一次，问话时按 `buildPrompt` 的样子拼一条：主题、资料、`【回答格式】`、最近问答、这次的问题，然后只发一条 turn。
+- 图是拿学习页那套颜色变量画的（`var(--accent)`、`var(--ink-2)`、`var(--sheet)` …）。面板不是学习页，不补这些变量颜色就解析不出来，色块会变成黑的——`.vlp-fig` 里照学习页深浅两套补了一份。
 - `@deepseek-ai/dsh-client-ui-conversation` 这些包**不导出任何组件**（组件都在 `src/client/skeleton/*.tsx` 里，只通过 slot 注册），浏览器端能 `require` 的只有种子表里的 `react`、`react-dom`、`zod`、`@deepseek-ai/dsh-client-ui-primitives` 等。所以面板是照 dsh 的设计变量（`--dsw-alias-*`、`--dsw-specific-bubble` …）手写的，样式跟着主题走，别指望 import 原生组件。
 - 跨端口取数据要 CORS：`serve.mjs` 只放行 `ALLOWED_ORIGINS`（默认含 `http://127.0.0.1:3080` 和 `http://localhost:3080`），别的站点的 `Origin` 拿不到 `Access-Control-Allow-Origin`；要加就设 `VIBE_LEARNING_ORIGINS`。
 - `dsh web` 有登录 token（进程内随机生成，只打印在启动它的终端里），拿不到 token 的 headless 浏览器会被 401 挡住，所以面板只能用真浏览器验证。

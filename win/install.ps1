@@ -17,6 +17,7 @@
 param(
   [switch]$NoCopy,
   [switch]$NoOpen,
+  [switch]$NoPanel,
   [string]$Source = ''
 )
 
@@ -90,7 +91,27 @@ foreach ($t in $targets) {
   Write-Host "  $t"
 }
 
-# ---------- 5. 打开 ----------
+# ---------- 5. dsh 网页里的「学习」面板 ----------
+# 装成一个 dsh 客户端插件：网页左侧栏多一个图标，点开就是学习会话，壳和 dsh 的对话界面一样。
+# 装不上不算失败（比如没联网、没 pnpm），外面照样能用。
+$profileDir = Join-Path $env:USERPROFILE '.dsh\profiles\web'
+if (-not $NoPanel -and $dsh -and (Test-Path $profileDir)) {
+  Step '装 dsh 网页里的「学习」面板'
+  $panel = Join-Path $dir 'dsh\panel'
+  if (Test-Path (Join-Path $panel 'package.json')) {
+    try {
+      & $dsh plugin --profile web add $panel 2>&1 | ForEach-Object { Write-Host "  $_" }
+      if ($LASTEXITCODE -eq 0) { Write-Host '  装好了：刷新 dsh 的网页，左侧栏会多一个「学习」' }
+      else { Write-Host '  没装上面板（不影响外面的学习页）。想装的话，在仓库里跑：dsh plugin --profile web add dsh\panel' -ForegroundColor Yellow }
+    } catch {
+      Write-Host "  没装上面板：$($_.Exception.Message)" -ForegroundColor Yellow
+    }
+  } else {
+    Write-Host '  这份代码里没有 dsh\panel，跳过。' -ForegroundColor Yellow
+  }
+}
+
+# ---------- 6. 打开 ----------
 $data = if ($env:VIBE_LEARNING_HOME) { $env:VIBE_LEARNING_HOME } else { Join-Path $env:USERPROFILE '.vibe-learning' }
 if ($NoOpen -or $env:VIBE_LEARNING_NO_OPEN) {
   Write-Host "`n装好了。双击桌面上的 Vibe Learning 就能打开（学习记录在 $data）。" -ForegroundColor Green

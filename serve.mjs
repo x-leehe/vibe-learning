@@ -169,6 +169,8 @@ async function handle(req, res) {
   }
   if (parts[0] === 'api') {
     if (req.method === 'GET' && parts[1] === 'home') return json(res, 200, homeData());
+    // 回答格式（answer-spec.md）原文：学习页自己嵌了一份，dsh 里的面板也拿去拼 prompt
+    if (req.method === 'GET' && parts[1] === 'spec') return json(res, 200, { spec: fs.readFileSync(path.join(HERE, 'answer-spec.md'), 'utf8') });
     if (req.method === 'POST' && parts[1] === 'new') return newTopic(req, res);
     if (req.method === 'DELETE' && parts[1] === 'project') return deleteTopic(res, url.searchParams.get('slug'));
     return json(res, 404, { error: 'not_found' });
