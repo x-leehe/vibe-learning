@@ -115,6 +115,7 @@ async function stop(quiet) {
 
 // ---------- 服务 ----------
 function serve() {
+  clearStalePreparing();
   const server = http.createServer((req, res) => {
     handle(req, res).catch((e) => {
       console.error(new Date().toISOString(), e);
@@ -316,6 +317,21 @@ async function prepareTopic(dir, q) {
   } else console.error(new Date().toISOString(), '开题没拿到 JSON', path.basename(dir), r.error || '', String(r.message || r.text || '').slice(0, 300));
   delete topic.preparing;
   writeJson(path.join(dir, 'topic.json'), topic);
+}
+
+// 服务刚起来的时候，数据目录里带着 preparing 的项目都是上一次没开完题的（开题在后台跑，服务一关就断了）。
+// 不清掉的话，页面会一直转「在想」，也没有别的入口能把它捡回来。
+function clearStalePreparing() {
+  let names = [];
+  try { names = fs.readdirSync(ROOT, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith('_')).map((d) => d.name); } catch { return; }
+  for (const name of names) {
+    const file = path.join(ROOT, name, 'topic.json');
+    const topic = readJson(file);
+    if (!topic || topic.preparing !== true) continue;
+    delete topic.preparing;
+    writeJson(file, topic);
+    console.log(new Date().toISOString(), '上次没开完题，先照原话放出来', name);
+  }
 }
 
 // 从回答里取出第一个完整的 JSON 对象（前后多了几句话也不怕）
