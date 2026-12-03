@@ -260,7 +260,7 @@ index 8435577..58d86b3 100644
    return false
  }
 diff --git a/src/components/sider/Sider.module.css b/src/components/sider/Sider.module.css
-index 053be7e..aba322b 100644
+index 053be7e..6567361 100644
 --- a/src/components/sider/Sider.module.css
 +++ b/src/components/sider/Sider.module.css
 @@ -118,6 +118,7 @@
@@ -271,41 +271,45 @@ index 053be7e..aba322b 100644
    display: flex;
    flex-shrink: 0;
    height: 64px;
-@@ -245,3 +246,20 @@
+@@ -245,3 +246,22 @@
      line-height: 22px;
    }
  }
 +
 +.openBrowser {
 +  position: absolute;
-+  right: 10px;
-+  bottom: 14px;
++  right: 4px;
++  bottom: 8px;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  width: 28px;
++  height: 28px;
++  border-radius: 8px;
 +  color: var(--dsw-alias-label-secondary, #8b93a1);
-+  font-size: 12px;
-+  line-height: 1;
 +  text-decoration: none;
-+  white-space: nowrap;
 +}
 +
 +.openBrowser:hover {
 +  color: var(--dsw-alias-label-primary, #e6e6e6);
-+  text-decoration: underline;
-+  text-underline-offset: 2px;
++  background: var(--dsw-alias-bg-hover, rgba(128, 128, 128, 0.16));
 +}
 diff --git a/src/components/sider/Sider.tsx b/src/components/sider/Sider.tsx
-index 2f3cf56..0fe9fdd 100644
+index 2f3cf56..db98183 100644
 --- a/src/components/sider/Sider.tsx
 +++ b/src/components/sider/Sider.tsx
-@@ -2,7 +2,7 @@ import clsx from 'clsx'
+@@ -1,8 +1,8 @@
+ import clsx from 'clsx'
  import { useEffect, useMemo, useState } from 'react'
  import { useTranslate } from '../../i18n/index.js'
- import { IconPanelLeftOutline16, IconSettingsOutline16, NewChatIcon } from '../base/icons.js'
+-import { IconPanelLeftOutline16, IconSettingsOutline16, NewChatIcon } from '../base/icons.js'
 -import { setSiderCollapsed } from '../../services/settings.js'
++import { IconPanelLeftOutline16, IconRightUpOutline14, IconSettingsOutline16, NewChatIcon } from '../base/icons.js'
 +import { setSiderCollapsed, vlEmbed } from '../../services/settings.js'
  import { groupSessions } from '../../services/chat/sessionGroups.js'
  import { newChat, removeSession, useChatStore } from '../../services/chat/store.js'
  import type { SessionSummary } from '../../services/chat/types.js'
-@@ -92,12 +92,23 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
+@@ -92,12 +92,24 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
          </div>
        </div>
        <div className={styles.bottom}>
@@ -322,9 +326,10 @@ index 2f3cf56..0fe9fdd 100644
 +            href={window.location.origin + window.location.pathname}
 +            target="_blank"
 +            rel="noreferrer"
++            aria-label="在浏览器里打开"
 +            title="在浏览器里打开完整版（主题、语言、导入导出历史都在那边）"
 +          >
-+            浏览器打开 ↗
++            <IconRightUpOutline14 />
 +          </a>
 +        ) : null}
        </div>
