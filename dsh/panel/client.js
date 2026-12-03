@@ -13,6 +13,7 @@ window.__ModuleLoader__.load({
     const DEFAULT_API = 'http://127.0.0.1:4178';
 // dsh 的 layout 服务（apply 里注入后填上）；面板顶栏的「回到会话」用它切回原生会话
 let layoutRef = null;
+let setZoomRef = null;
     const LS_API = 'vl:panel:api';
     const LS_SLUG = 'vl:panel:slug';
 
@@ -24,7 +25,8 @@ let layoutRef = null;
 .vlp{position:relative;flex:1 1 auto;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font-family:var(--dsh-font-family-text-default,var(--dsw-font-family,system-ui,sans-serif));overflow:hidden}
 .vlp *{box-sizing:border-box}
 .vlp-head{flex:none;display:flex;align-items:center;gap:8px;height:60px;padding:0 18px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06))}
-.vlp-title{flex:1;min-width:0;font:var(--dsw-font-s-strong-14,600 14px/22px system-ui);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vlp-title{flex:0 1 auto;min-width:0;max-width:38%;font:var(--dsw-font-s-strong-14,600 14px/22px system-ui);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vlp-spacer{flex:1;min-width:0}
 .vlp-btn{flex:none;height:32px;padding:0 12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
 .vlp-btn:hover{background:var(--dsw-alias-button-ghost-active-fill,rgba(0,0,0,.05))}
 .vlp-btn:disabled{opacity:.4;cursor:default}
@@ -43,9 +45,13 @@ let layoutRef = null;
 .vlp-view{margin:4px 0 16px;padding:10px 12px 12px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.08));border-radius:14px;background:var(--dsw-alias-bg-base,#fff)}
 /* 回答里的图是用学习页那套颜色变量画的（var(--accent) 之类）。面板不是学习页，得自己补上，
    不然颜色解析不出来，色块会变成黑的。深浅色各给一套，跟学习页保持一致 */
-.vlp-fig{--paper:#F2F4F7;--sheet:#FFFFFF;--ink:#16202B;--ink-2:#465363;--ink-3:#7A8491;--rule:#DCE1E7;--accent:#2E44C6;--accent-ink:#FFFFFF;--accent-soft:#E8EBFB;--marker:#FFE07A;--ok:#1C7A51;--code-bg:#EDF0F4;--r-contains:#2E44C6;--r-isa:#6B4FBB;--r-needs:#0F7B8A;--r-causes:#B4590A;--r-contrast:#B3261E;--r-extends:#1C7A51;--r-example:#7A8491;padding:10px;border-radius:10px;background:var(--paper)}
-.vlp-fig svg{display:block;width:100%;height:auto}
+.vlp-fig{cursor:zoom-in;--f-body:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;--paper:#F2F4F7;--sheet:#FFFFFF;--ink:#16202B;--ink-2:#465363;--ink-3:#7A8491;--rule:#DCE1E7;--accent:#2E44C6;--accent-ink:#FFFFFF;--accent-soft:#E8EBFB;--marker:#FFE07A;--ok:#1C7A51;--code-bg:#EDF0F4;--r-contains:#2E44C6;--r-isa:#6B4FBB;--r-needs:#0F7B8A;--r-causes:#B4590A;--r-contrast:#B3261E;--r-extends:#1C7A51;--r-example:#7A8491;padding:10px;border-radius:10px;background:var(--paper)}
+.vlp-fig svg{display:block;width:100%;height:auto;margin:0 auto;overflow:visible;fill:var(--ink);font-family:var(--f-body);font-size:14px}
 @media (prefers-color-scheme: dark){.vlp-fig{--paper:#0F141A;--sheet:#161C24;--ink:#E3E8EE;--ink-2:#A8B2BE;--ink-3:#737E8A;--rule:#27303B;--accent:#8D9CFF;--accent-ink:#0F141A;--accent-soft:#222A4D;--marker:#D8B43F;--ok:#5BC693;--code-bg:#1C242E;--r-contains:#8D9CFF;--r-isa:#B9A4F5;--r-needs:#5CC3D1;--r-causes:#F0A35E;--r-contrast:#F2867C;--r-extends:#5BC693;--r-example:#9AA4B0}}
+.vlp-zoom{position:fixed;inset:0;z-index:80;display:flex;align-items:flex-start;justify-content:center;padding:32px 24px;overflow:auto;background:rgba(0,0,0,.55);cursor:zoom-out}
+.vlp-zoom .vlp-view{width:min(1180px,100%);display:flex;flex-direction:column;gap:8px}
+.vlp-zoom .vlp-fig{width:100%;cursor:zoom-out;padding:18px}
+.vlp-zoom .vlp-view-t{color:#fff;font:600 14px/22px system-ui}
 .vlp-view-t{margin:4px 4px 8px;font-size:13px;font-weight:600;color:var(--dsw-alias-label-secondary,#5f6368)}
 .vlp-view svg{display:block;width:100%;height:auto}
 .vlp-wait{display:flex;align-items:center;gap:8px;padding:14px 16px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.08));border-radius:14px;font-size:13px;color:var(--dsw-alias-label-secondary,#5f6368)}
@@ -171,7 +177,12 @@ let layoutRef = null;
     function View({ block }) {
       return h('div', { className: 'vlp-view' },
         block.title ? h('div', { className: 'vlp-view-t' }, block.title) : null,
-        h('div', { className: 'vlp-fig', dangerouslySetInnerHTML: { __html: sanitizeSvg(block.svg) } }));
+        h('div', {
+          className: 'vlp-fig',
+          title: '点一下放大',
+          onClick: () => { if (setZoomRef) setZoomRef(block); },
+          dangerouslySetInnerHTML: { __html: sanitizeSvg(block.svg) },
+        }));
     }
 
     const ICON_SEND = 'M3 11.5 18 4l-7 14-1.6-5.6L3 11.5Z';
@@ -207,6 +218,8 @@ let layoutRef = null;
       const [busy, setBusy] = useState(false);
       const [creating, setCreating] = useState(false);
       const [draft, setDraft] = useState('');
+      const [zoom, setZoom] = useState(null);
+      setZoomRef = setZoom;
       const flowRef = useRef(null);
       const abortRef = useRef(null);
       const rawRef = useRef('');
@@ -492,7 +505,9 @@ let layoutRef = null;
           onChange: (e) => { setSlug(e.target.value); localStorage.setItem(LS_SLUG, e.target.value); },
         }, topics.map((t) => h('option', { key: t.slug, value: t.slug }, (t.preparing ? '开题中 · ' : '') + (t.title || t.slug)))) : null,
         h('button', { className: 'vlp-btn', onClick: () => { setCreating(false); setSlug(''); setTopic(null); setMsgs([]); } }, '新的'),
-        slug ? h('button', { className: 'vlp-btn', onClick: () => window.open(api() + '/' + slug + '/', '_blank') }, '打开页面') : null);
+        slug ? h('button', { className: 'vlp-btn', onClick: () => window.open(api() + '/' + slug + '/', '_blank') }, '打开页面') : null,
+        // 右上角是 dsh 自己的浮层（token 计时等），控件都靠左排，右边留空
+        h('div', { className: 'vlp-spacer' }));
 
       if (!slug) {
         return h('div', { className: 'vlp' }, header,
@@ -533,6 +548,10 @@ let layoutRef = null;
           h('div', { className: 'vlp-col' },
             msgs.length ? list : h('div', { className: 'vlp-ai' },
               h('p', null, topic && topic.scope ? topic.scope : '直接问吧，比如「为什么会打雷」；也可以点左上角「打开页面」看完整学习页。')))),
+        zoom ? h('div', { className: 'vlp-zoom', onClick: () => setZoom(null) },
+          h('div', { className: 'vlp-view' },
+            zoom.title ? h('div', { className: 'vlp-view-t' }, zoom.title) : null,
+            h('div', { className: 'vlp-fig', onClick: (e) => e.stopPropagation(), dangerouslySetInnerHTML: { __html: sanitizeSvg(zoom.svg) } }))) : null,
         h('div', { className: 'vlp-foot' },
           h('div', { className: 'vlp-box' },
             h('textarea', {
