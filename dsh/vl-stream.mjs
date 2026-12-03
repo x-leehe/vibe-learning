@@ -27,7 +27,13 @@ export function apply(ctx) {
     }
     if (frame.type !== 'chunk') return;
     const chunk = frame.chunk;
-    if (!chunk || chunk.type !== 'text-delta' || typeof chunk.text !== 'string' || !chunk.text) return;
+    if (!chunk || typeof chunk.text !== 'string' || !chunk.text) return;
+    // 思考过程和正文分开投：页面可以把思考折起来，正文照旧一段段画
+    if (chunk.type === 'reasoning-delta') {
+      process.stdout.write(JSON.stringify({ type: 'vl/thinking', text: chunk.text }) + '\n');
+      return;
+    }
+    if (chunk.type !== 'text-delta') return;
     process.stdout.write(JSON.stringify({ type: 'vl/text', text: chunk.text }) + '\n');
   }, { global: true });
 }

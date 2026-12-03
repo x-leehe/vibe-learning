@@ -224,7 +224,7 @@ function errorCode(reason, stderr) {
   return 'upstream_error';
 }
 
-export function startDshAgent({ prompt, cwd, tools, model = '', effort = '', onDelta = () => {}, onStatus = () => {} }) {
+export function startDshAgent({ prompt, cwd, tools, model = '', effort = '', onDelta = () => {}, onStatus = () => {}, onThinking = null }) {
   const mode = MODE[tools] ?? 'read-only';
   const patch = patchWith(model, effort);
   const used = model || MODEL;
@@ -243,7 +243,8 @@ export function startDshAgent({ prompt, cwd, tools, model = '', effort = '', onD
   });
 
   let text = '';        // 这一次说过的全部字（查资料后作废重来）
-  let live = false;     // 插件在送逐字（vl/text）了：不再用小步慢放
+  let live = false;
+  let liveThinking = false;     // 插件在送逐字（vl/text）了：不再用小步慢放
   let timer = 0;
   let stderr = '';
   let over = false;
@@ -312,6 +313,12 @@ export function startDshAgent({ prompt, cwd, tools, model = '', effort = '', onD
         pumping = false;
       }
       onDelta(e.text);
+    } else if (e.type === 'vl/thinking' && typeof e.text === 'string') {
+      liveThinking = true;
+      if (typeof onThinking === 'function') onThinking(e.text);
+    } else if (e.type === 'thinking' && typeof e.text === 'string') {
+      // 插件已经把思考逐段投过了，这里再来一遍就重复了；老版本 dsh 没有插件时才用这条兜底
+      if (!liveThinking && typeof onThinking === 'function') onThinking(e.text);
     } else if (e.type === 'text' && typeof e.text === 'string') {
       text += e.text;
       // 有逐字就不再把整段慢放一遍（页面上已经画过了）

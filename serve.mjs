@@ -675,26 +675,46 @@ async function anthropicMessages(req, res) {
   const picked = pickModel(req.headers['x-vl-model'] || body?.model);
   const effort = EFFORT_CHOICES.includes(req.headers['x-vl-effort']) ? req.headers['x-vl-effort'] : 'off';
   const style = STYLES[req.headers['x-vl-style']] || '';
+  const pendingThinking = [];
+  let thinkingSink = null;
   const run = runAgent({
     prompt: style ? style + '\n\n' + prompt : prompt, cwd: dir, tools, model: picked, effort,
     onDelta: take,
     onStatus: (s, reset = true) => { if (reset) { blocks = []; buf = ''; } },
+    // SSE 头还没发出去之前来的思考先攒着，发完头再补发
+    onThinking: (piece) => (thinkingSink ? thinkingSink(piece) : pendingThinking.push(piece)),
   });
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+  const ev = (type, payload) => { if (!res.destroyed && !res.writableEnded) res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`); };
+  ev('message_start', { message: { id: 'msg_' + Date.now(), type: 'message', role: 'assistant', model: 'vibe-learning', content: [], stop_reason: null, stop_sequence: null } });
+  // 模型的思考过程单独占 0 号块，想到哪儿发到哪儿；回答最后才发，所以排在 1 号块
+  let thinkingOpen = false;
+  const sendThinking = (piece) => {
+    if (!piece) return;
+    if (!thinkingOpen) {
+      thinkingOpen = true;
+      ev('content_block_start', { index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } });
+    }
+    for (let k = 0; k < piece.length; k += 240) {
+      ev('content_block_delta', { index: 0, delta: { type: 'thinking_delta', thinking: piece.slice(k, k + 240) } });
+    }
+  };
+  thinkingSink = sendThinking;
+  pendingThinking.splice(0).forEach(sendThinking);
   res.on('close', () => run.kill());
   const r = await run.done;
   if (buf.trim()) take('\n');
   fs.writeFileSync(path.join(dir, 'last-raw.txt'), raw.slice(-20000));
   fs.writeFileSync(path.join(dir, 'last-answer.txt'), blocks.join(''));
 
-  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-  const ev = (type, payload) => { if (!res.destroyed && !res.writableEnded) res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`); };
   let text = blocks.join('');
   if (!text.trim()) text = r.error ? `这一轮没答上来：${r.message || r.error}` : '（这一轮没有内容）';
-  ev('message_start', { message: { id: 'msg_' + Date.now(), type: 'message', role: 'assistant', model: 'vibe-learning', content: [], stop_reason: null, stop_sequence: null } });
-  ev('content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
+  if (thinkingOpen) ev('content_block_stop', { index: 0 });
+  const ti = thinkingOpen ? 1 : 0;
+  ev('content_block_start', { index: ti, content_block: { type: 'text', text: '' } });
   // 攒完了再切成小段发，前端能看到字在往外走
-  for (let i = 0; i < text.length; i += 240) ev('content_block_delta', { index: 0, delta: { type: 'text_delta', text: text.slice(i, i + 240) } });
-  ev('content_block_stop', { index: 0 });
+  for (let i = 0; i < text.length; i += 240) ev('content_block_delta', { index: ti, delta: { type: 'text_delta', text: text.slice(i, i + 240) } });
+  ev('content_block_stop', { index: ti });
   ev('message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null } });
   ev('message_stop', {});
   res.end();
@@ -801,9 +821,9 @@ function runAgent(opts) {
   run.done.then(() => { set.delete(run); if (!set.size && RUNS.get(opts.cwd) === set) RUNS.delete(opts.cwd); });
   return run;
 }
-function startAgent({ prompt, cwd, tools, model = '', effort = '', onDelta = () => {}, onStatus = () => {} }) {
+function startAgent({ prompt, cwd, tools, model = '', effort = '', onDelta = () => {}, onStatus = () => {}, onThinking = null }) {
   // Windows（或设了 VIBE_LEARNING_AGENT=dsh）：交给本机的 dsh，见 agent-dsh.mjs
-  if (USE_DSH) return startDshAgent({ prompt, cwd, tools, model, effort, onDelta, onStatus });
+  if (USE_DSH) return startDshAgent({ prompt, cwd, tools, model, effort, onDelta, onStatus, onThinking });
   const env = { ...process.env };
   for (const k of SESSION_ENV) delete env[k];
   const t = CLAUDE_TOOLS[tools];
