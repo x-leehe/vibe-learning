@@ -6,11 +6,12 @@
 //   run.kill();                 // 学习者点了「停止」
 //
 // 它起一个 `dsh headless --json`，把 dsh 的事件翻译成学习页要的东西：
-//   text       → onDelta（一段一段交给页面；页面自己按行拼 JSON 块，边收边画）
+//   vl/text    → onDelta（插件 vl-stream.mjs 送上来的真·逐字；没有它就走下面那条）
+//   text       → onDelta（一条消息定稿时的整段；按小块慢慢交，页面看上去像在写）
 //   tool_call  → onStatus（去查资料了：之前说的话作废，见 serve.mjs 的 reset）
 //   final      → 这一次的全文和结束原因
-// 和 Claude Code 的差别：dsh 的 --json 只在一条 assistant 消息定稿时才给出文字，不是逐字。
-// 所以这里把收进来的字按小块慢慢交给页面，页面看上去还是一块一块画出来的。
+// dsh 自带的事件只在 assistant 消息定稿时才给文字；dsh/vl-stream.mjs 这个插件把模型中途吐的字
+// 也写成 vl/text 行，两种都在这里收：来的是 vl/text 就直接喂页面，没有就退回小块慢放。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -126,6 +127,8 @@ export function startDshAgent({ prompt, cwd, tools, onDelta = () => {}, onStatus
   });
 
   let text = '';        // 这一次说过的全部字（查资料后作废重来）
+  let live = false;     // 插件在送逐字（vl/text）了：不再用小步慢放
+  let timer = 0;
   let stderr = '';
   let over = false;
   let closed = false;   // dsh 说完了（final 到了），等页面把这批字收完再交结果
@@ -140,13 +143,15 @@ export function startDshAgent({ prompt, cwd, tools, onDelta = () => {}, onStatus
     if (over) return;
     over = true;
     queue.length = 0;
+    if (timer) { clearTimeout(timer); timer = 0; }
     settle(o);
   };
-  // 一小块一小块交给页面；收完了才交结果
+  // 一小块一小块交给页面；收完了才交结果（插件送逐字时不走这条路）
   const pump = () => {
-    if (pumping || over) return;
+    if (pumping || over || live) return;
     pumping = true;
     const step = () => {
+      timer = 0;
       if (over) { pumping = false; return; }
       if (!queue.length) {
         pumping = false;
@@ -157,7 +162,7 @@ export function startDshAgent({ prompt, cwd, tools, onDelta = () => {}, onStatus
       const s = piece.slice(0, CHUNK);
       if (s.length === piece.length) queue.shift(); else queue[0] = piece.slice(CHUNK);
       onDelta(s);
-      setTimeout(step, TICK);
+      timer = setTimeout(step, TICK);
     };
     step();
   };
@@ -171,20 +176,41 @@ export function startDshAgent({ prompt, cwd, tools, onDelta = () => {}, onStatus
     let e;
     try { e = JSON.parse(line); } catch { return; } // 诊断行（比如模型列表）不是事件
     if (over) return;
-    if (e.type === 'text' && typeof e.text === 'string') {
+    if (e.type === 'vl/text') {
+      // 插件送上来的真·逐字：直接喂页面，停掉慢放
+      if (e.reset) {
+        text = '';
+        queue.length = 0;
+        live = false;
+        if (timer) { clearTimeout(timer); timer = 0; }
+        pumping = false;
+        onStatus('', true);
+        return;
+      }
+      if (typeof e.text !== 'string' || !e.text) return;
+      if (!live) {
+        live = true;
+        queue.length = 0;
+        if (timer) { clearTimeout(timer); timer = 0; }
+        pumping = false;
+      }
+      onDelta(e.text);
+    } else if (e.type === 'text' && typeof e.text === 'string') {
       text += e.text;
-      queue.push(e.text);
-      pump();
+      // 有逐字就不再把整段慢放一遍（页面上已经画过了）
+      if (!live) { queue.push(e.text); pump(); }
     } else if (e.type === 'tool_call') {
-      // 它去查资料了：之前画的作废，等查完重说
+      // 它去查资料了：之前画的作废，等查完重说。有逐字时页面已经画了，就别清
       text = '';
       queue.length = 0;
-      onStatus(toolStatus(e.tool, e.input));
+      onStatus(toolStatus(e.tool, e.input), !live);
     } else if (e.type === 'final') {
       finalText = typeof e.text === 'string' && e.text ? e.text : text;
       finalReason = e.reason;
       closed = true;
-      if (!queue.length) finish({ text: finalText, model: MODEL });
+      // 分几步走的回答：逐字流里已经含了前面几步的字，别被最后一步的定稿截短
+      if (live && text && finalText && text.length > finalText.length && text.endsWith(finalText)) finalText = text;
+      if (live || !queue.length) finish({ text: finalText, model: MODEL });
       else pump();
     } else if (e.type === 'status' && e.phase === 'turn_end' && e.reason && !finalReason) {
       finalReason = e.reason;

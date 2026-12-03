@@ -81,7 +81,8 @@
 | 文件 | 用途 |
 |---|---|
 | `agent-dsh.mjs` | 起 `dsh --profile headless --patch dsh/vibe.patch.yml --json …`，把 `text`/`tool_call`/`final` 翻成 `onDelta`/`onStatus`/结果；路径、权限、错误码都在这里 |
-| `dsh/vibe.patch.yml` | 叠在 dsh-base 上的配置：打开被 headless 关掉的 `credentials`/`authorization`、选模型和 `reasoningEffort`、关掉 `tool-pwsh`/`tool-bash` |
+| `dsh/vibe.patch.yml` | 叠在 dsh-base 上的配置：打开被 headless 关掉的 `credentials`/`authorization`、选模型和 `reasoningEffort`、关掉 `tool-pwsh`/`tool-bash`、用一条 `insert` 挂上 `vl-stream.mjs` |
+| `dsh/vl-stream.mjs` | dsh 插件：挂在 `agent/assistant-stream` 上，把每个 `text-delta` 写成一行 `{"type":"vl/text","text":"…"}` 交给 `agent-dsh.mjs`，页面就能边生成边画 |
 | `win/install.ps1` | 安装和更新：查 node 和 dsh、robocopy 到 `%USERPROFILE%\.dsh\skills\vibe-learning`、桌面和开始菜单放「Vibe Learning」快捷方式、打开首页 |
 | `win/launch.vbs` | 快捷方式指向它：隐藏窗口起 `node serve.mjs`（自带把首页开出来），失败弹 MsgBox |
 | `win/make-icon.mjs`、`win/vibe-learning.ico` | 用 `mac/icon.svg` 截 256 透明 PNG 再拼成 .ico，快捷方式用它 |
@@ -90,7 +91,8 @@
 dsh 这边的几个坑，改之前先知道：
 
 - `--patch` 是启动器的参数，必须写成 `dsh --profile headless --patch <file> …`。写成 `dsh headless --patch …` 会报 `unknown option '--patch'`，写成 `dsh --patch … headless` 会报 `--profile <name> is required`。材料走 stdin（结尾是 `-`），太长，不能塞命令行。
-- `dsh --json` 不是逐字流：`text` 事件在一条 assistant 消息定稿时才整块出来。所以 `agent-dsh.mjs` 把收到的字按 300 字一小块、8ms 一块交给页面，页面看上去还是一块块画的。真要做到逐字，得换 ACP 或 web 那边的接口。
+- `dsh --json` 自己不逐字：`text` 事件在一条 assistant 消息定稿时才整块出来。所以 `dsh/vl-stream.mjs` 这个插件（由 `vibe.patch.yml` 的 `insert` 行挂上，路径相对那个 yml）订阅 `agent/assistant-stream`，把 `frame.type === 'chunk' && frame.chunk.type === 'text-delta'` 的 `frame.chunk.text` 原样写成 `{"type":"vl/text","text":…}` 行；`agent-dsh.mjs` 见到 `vl/text` 就直接喂页面（实测第一个字 2~6 秒就到），见不到（旧 dsh、插件没装上）才退回「收到整段后 300 字一块、8ms 一块」的慢放。插件在每一步开始还会发 `{"type":"vl/text","reset":true}`，页面据此清掉上一步的字。
+- 逐字时 `tool_call` 不再让页面清字（`serve.mjs` 的 `onStatus(s, reset)` 把 `reset` 传下去，`agent-dsh.mjs` 在 `vl/text` 模式下传 `false`）；否则「先讲一句、再去查资料」会把刚画的话抹掉。
 - 权限只有三档沙箱（`read-only` / `workspace-write` / `danger-full-access`），没有 Claude 那种按工具的白名单。所以：`research` 用 `read-only`，`learn` 用 `workspace-write`（能写整个项目文件夹，靠提示词约束「只写 files/」），都加 `--approval-policy never`（没人坐在终端前面回答问题）。
 - `reasoningEffort` 只认 `off` / `low` / `high` / `max`，默认 `high` 一答要三到八分钟。实测同一个问题：`high` 505s、`low` 182s、`deepseek-flash` + `low` 158s（换小模型并不更快）、`off` 16s。默认给 `off`，图的质量够用；想让它多想就改 `low`。
 - 开题（`prepareTopic`）也走同一个 `startAgent`，所以它同样按 `research` 的只读权限跑。

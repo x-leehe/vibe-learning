@@ -482,7 +482,8 @@ async function ask(req, res, dir) {
     tools: useTools ? 'learn' : 'none',
     onDelta: (d) => send({ delta: d }),
     // 它去查资料了：告诉页面在查什么；之前说的话作废，回答以查完之后的为准
-    onStatus: (s) => send({ status: s, reset: true }),
+    // reset：这句话之前的字作废（去查资料了）。dsh 插件送逐字时页面已经画出来了，不清
+    onStatus: (s, reset = true) => send({ status: s, reset }),
   });
   // 学习者点了「停止」或关了页面
   res.on('close', () => run.kill());

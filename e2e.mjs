@@ -30,6 +30,9 @@ await ev(`(()=>{const t=document.getElementById('q');t.value=${JSON.stringify(q)
 await sleep(6000);
 console.log('url after start:', await ev('location.href'));
 await shot('e2e-2-answering');
+// 回答写到一半的样子（插件在送逐字时，这里应该已经有字和图了）
+await sleep(12000);
+await shot('e2e-2b-live');
 const t0 = Date.now();
 for (;;) {
   await sleep(3000);

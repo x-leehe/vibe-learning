@@ -26,3 +26,7 @@
   disabled: true
 - id: tool-bash
   disabled: true
+# 把模型吐字的过程原样交到 stdout（见 vl-stream.mjs）：页面就能边生成边画，不用等整段写完
+- insert:
+    - id: vibe-learning-stream
+      name: ./vl-stream.mjs
