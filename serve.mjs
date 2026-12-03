@@ -160,8 +160,13 @@ async function handle(req, res) {
   if (url.pathname.startsWith('/_vendor/') && req.method === 'GET') return sendVendor(res, url.pathname.slice(9));
   const parts = url.pathname.split('/').filter(Boolean);
 
-  // 首页：学过的项目，和开新项目的输入框
-  if (!parts.length) return html(res, homePage());
+  // 首页：现在就是 chat-demo 那个学习界面；老首页（话题列表 + 思维模型）留在 /home 备用
+  if (!parts.length) {
+    if (fs.existsSync(path.join(WEB_DIR, 'index.html'))) { res.writeHead(302, { Location: '/app/' }); return res.end(); }
+    return html(res, homePage());
+  }
+  if (url.pathname === '/home' || (parts[0] === 'home' && parts.length === 1)) return html(res, homePage());
+  if (url.pathname === '/favicon.ico') { res.writeHead(204); return res.end(); }
   // 一门课的页：这门课的每一集。项目名里没有下划线，不会撞上
   if (parts[0] === '_course' && parts.length === 2 && req.method === 'GET') {
     if (!url.pathname.endsWith('/')) { res.writeHead(302, { Location: url.pathname + '/' }); return res.end(); }
@@ -169,6 +174,14 @@ async function handle(req, res) {
     try { id = decodeURIComponent(parts[1]); } catch { return json(res, 400, { error: 'path' }); }
     return html(res, homePage(id));
   }
+  // chat-demo 前端（web/）：静态文件 + 它要的两条接口
+  if (url.pathname === '/app' || url.pathname.startsWith('/app/')) return sendWeb(res, url.pathname.slice(4).replace(/^\/?/, '/'));
+  if (url.pathname.startsWith('/chatfig/') && req.method === 'GET') return sendChatFig(res, url.pathname.slice(9));
+  if (url.pathname === '/models' && req.method === 'GET') return json(res, 200, { data: [{ id: 'vibe-learning', type: 'model', display_name: 'Vibe Learning' }] });
+  if (url.pathname === '/api/upload' && req.method === 'POST') return chatUpload(req, res);
+  if (url.pathname === '/anthropic/v1/messages' && req.method === 'POST') return anthropicMessages(req, res);
+  if (url.pathname.startsWith('/anthropic/')) return json(res, 404, { error: { type: 'not_found_error', message: 'vibe-learning 只实现了 messages 和本机上传' } });
+
   if (parts[0] === 'api') {
     if (req.method === 'GET' && parts[1] === 'home') return json(res, 200, homeData());
     // 回答格式（answer-spec.md）原文：学习页自己嵌了一份，dsh 里的面板也拿去拼 prompt
@@ -546,6 +559,163 @@ async function ask(req, res, dir) {
   const r = await run.done;
   if (res.destroyed || res.writableEnded) return;
   res.end(JSON.stringify(r.error ? { error: r.error, message: r.message, text: r.text } : { done: true, text: r.text, model: r.model }) + '\n');
+}
+
+// ---------- chat-demo（官方示例前端）接进来 ----------
+// 前端是 deepseek-ai/chat-demo 的构建产物（web/），它按 Anthropic 兼容协议说话：
+//   文件上传（这里改成了 JSON，见 web/PATCHES.md）、GET /models 校验、POST /anthropic/v1/messages 流式回答。
+// 这里把 /anthropic/v1/messages 翻译成本机的 dsh：dsh 吐一行行 JSON（answer-spec），转成 markdown 喂给前端，
+// 图（view 块）落成 SVG 文件，在回答里插一张图片。
+const WEB_DIR = path.join(HERE, 'web');
+const CHAT_DIR = path.join(ROOT, '_chat');
+const WEB_TYPES = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
+  '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.txt': 'text/plain; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+};
+
+function sendWeb(res, rel) {
+  if (!fs.existsSync(WEB_DIR)) return json(res, 404, { error: 'no_web', message: 'web/ 还没构建：见 web/PATCHES.md' });
+  const file = path.join(WEB_DIR, rel === '/' || rel === '' ? 'index.html' : rel);
+  if (!file.startsWith(WEB_DIR)) return json(res, 403, { error: 'path' });
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return json(res, 404, { error: 'not_found' });
+  res.writeHead(200, { 'Content-Type': WEB_TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+  fs.createReadStream(file).pipe(res);
+}
+
+const chatSlug = (sid) => 'chat-' + String(sid).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+
+// Anthropic 的 content 数组 → 一段给 dsh 看的话；图片换成文件路径，让它自己 read_image
+function chatText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  const out = [];
+  for (const block of content) {
+    if (!block || typeof block !== 'object') continue;
+    if (block.type === 'text' && typeof block.text === 'string') out.push(block.text);
+    else if (block.type === 'image' || block.type === 'document') {
+      const name = block?.source?.file_id || block?.source?.name || '';
+      const abs = path.join(CHAT_DIR, '_uploads', String(name).replace(/[\\/]/g, '_'));
+      out.push(`（附件：${abs}${block.type === 'image' ? '，先 read_image 打开看' : ''}）`);
+    }
+  }
+  return out.join('\n\n');
+}
+
+function chatPrompt(messages) {
+  const said = [];
+  for (const m of messages) {
+    const text = chatText(m?.content).trim();
+    if (text) said.push(m.role === 'assistant' ? `【你之前说】\n${text}` : `【学习者】\n${text}`);
+  }
+  return said.join('\n\n');
+}
+
+async function chatUpload(req, res) {
+  const body = await readBody(req, res);
+  if (body === undefined) return;
+  const raw = String(body?.name ?? '').replace(/[\\/:*?"<>|]/g, '_').trim();
+  const data = String(body?.data ?? '');
+  if (!raw || !data) return json(res, 400, { error: 'name' });
+  const ext = path.extname(raw).toLowerCase();
+  const imgType = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' }[ext];
+  const bytes = Buffer.from(data.replace(/^data:[^,]*,/, ''), 'base64');
+  if (bytes.length > MAX_IMAGE) return json(res, 413, { error: 'too_large', message: '文件上限 8MB' });
+  fs.mkdirSync(path.join(CHAT_DIR, '_uploads'), { recursive: true });
+  fs.writeFileSync(path.join(CHAT_DIR, '_uploads', raw), bytes);
+  return json(res, 200, { id: raw, type: 'file', filename: raw, size: bytes.length, media_type: imgType || 'application/octet-stream' });
+}
+
+async function anthropicMessages(req, res) {
+  const body = await readBody(req, res);
+  if (body === undefined) return;
+  const messages = Array.isArray(body?.messages) ? body.messages : [];
+  const sid = chatSlug(req.headers['x-vl-session'] || 'local');
+  const dir = path.join(CHAT_DIR, sid);
+  fs.mkdirSync(path.join(dir, 'files'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'fig'), { recursive: true });
+
+  const spec = fs.readFileSync(path.join(HERE, 'answer-spec.md'), 'utf8');
+  const prompt = `${spec}\n\n【材料】这是一段接着之前的对话。\n\n${chatPrompt(messages)}\n\n【学习者的底子】${learner()}`;
+
+  // dsh 吐的是一行行 JSON（answer-spec），而且去查资料时会作废前面的字、重新说。
+  // 前端没法把已经发出去的字收回来，所以这里先把整车攒着：中途作废就清空，最后一次性发出去。
+  let raw = '';
+  let blocks = [];
+  let figs = 0;
+  let buf = '';
+  const take = (chunk) => {
+    raw += chunk;
+    buf += chunk;
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      let o;
+      try { o = JSON.parse(line); } catch { continue; }
+      if (o?.t === 'text' && typeof o.md === 'string') blocks.push(o.md);
+      else if (o?.t === 'view' && typeof o.svg === 'string') {
+        figs += 1;
+        const name = `fig-${figs}.svg`;
+        fs.writeFileSync(path.join(dir, 'fig', name), standaloneSvg(o.svg));
+        const alt = String(o.alt || o.title || '图').replace(/[\[\]\n]/g, ' ');
+        blocks.push(`\n\n![${alt}](${BASE}/chatfig/${sid}/${name})\n\n`);
+      }
+    }
+  };
+
+  // 没有附件就让它在自己的知识里答，别去翻文件：翻文件会把已经说出口的话作废，
+  // 聊天里看起来像答了一半又重来一遍。带了图/文件才开工具（read_image）。
+  const withFiles = messages.some((m) => Array.isArray(m?.content)
+    && m.content.some((b) => b?.type === 'image' || b?.type === 'document'));
+  const tools = withFiles ? 'learn' : 'none';
+  const run = runAgent({
+    prompt, cwd: dir, tools, model: pickModel(body?.model), effort: 'off',
+    onDelta: take,
+    onStatus: (s, reset = true) => { if (reset) { blocks = []; buf = ''; } },
+  });
+  res.on('close', () => run.kill());
+  const r = await run.done;
+  if (buf.trim()) take('\n');
+  fs.writeFileSync(path.join(dir, 'last-raw.txt'), raw.slice(-20000));
+  fs.writeFileSync(path.join(dir, 'last-answer.txt'), blocks.join(''));
+
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+  const ev = (type, payload) => { if (!res.destroyed && !res.writableEnded) res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`); };
+  let text = blocks.join('');
+  if (!text.trim()) text = r.error ? `这一轮没答上来：${r.message || r.error}` : '（这一轮没有内容）';
+  ev('message_start', { message: { id: 'msg_' + Date.now(), type: 'message', role: 'assistant', model: 'vibe-learning', content: [], stop_reason: null, stop_sequence: null } });
+  ev('content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
+  // 攒完了再切成小段发，前端能看到字在往外走
+  for (let i = 0; i < text.length; i += 240) ev('content_block_delta', { index: 0, delta: { type: 'text_delta', text: text.slice(i, i + 240) } });
+  ev('content_block_stop', { index: 0 });
+  ev('message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null } });
+  ev('message_stop', {});
+  res.end();
+}
+// 图在聊天里是以 <img src="...svg"> 显示的，页面上的 CSS 变量进不去，所以把两套主题色写进 SVG 自己身上
+const SVG_THEME = `<style>
+:root{--paper:#F2F4F7;--sheet:#FFFFFF;--ink:#16202B;--ink-2:#465363;--ink-3:#7A8491;--rule:#DCE1E7;--accent:#2E44C6;--accent-ink:#FFFFFF;--accent-soft:#E8EBFB;--marker:#FFE07A;--marker-ink:#352A00;--ok:#1C7A51;--ok-soft:#DDF1E6;--code-bg:#EDF0F4;--r-contains:#2E44C6;--r-isa:#6B4FBB;--r-needs:#0F7B8A;--r-causes:#B4590A;--r-contrast:#B3261E;--r-extends:#1C7A51;--r-example:#7A8491}
+@media (prefers-color-scheme: dark){:root{--paper:#0F141A;--sheet:#161C24;--ink:#E3E8EE;--ink-2:#A8B2BE;--ink-3:#737E8A;--rule:#27303B;--accent:#8D9CFF;--accent-ink:#0F141A;--accent-soft:#222A4D;--marker:#D8B43F;--marker-ink:#171200;--ok:#5BC693;--ok-soft:#163126;--code-bg:#1C242E;--r-contains:#8D9CFF;--r-isa:#B9A4F5;--r-needs:#5CC3D1;--r-causes:#F0A35E;--r-contrast:#F2867C;--r-extends:#5BC693;--r-example:#9AA4B0}}
+text{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif}
+</style>`;
+
+function standaloneSvg(svg) {
+  // 内联在页面里时不用 xmlns；单独当图片打开（<img src> 或直接看文件）必须有，否则浏览器不画
+  return String(svg).replace(/<svg([^>]*)>/i, (m, attrs) => {
+    const withNs = /\sxmlns=/.test(attrs) ? attrs : ` xmlns="http://www.w3.org/2000/svg"${attrs}`;
+    return `<svg${withNs}>${SVG_THEME}`;
+  });
+}
+function sendChatFig(res, rel) {
+  const [sid, name] = String(rel).split('/');
+  if (!/^chat-[A-Za-z0-9_-]{1,44}$/.test(sid || '') || !/^fig-\d+\.svg$/.test(name || '')) return json(res, 404, { error: 'not_found' });
+  const file = path.join(CHAT_DIR, sid, 'fig', name);
+  if (!fs.existsSync(file)) return json(res, 404, { error: 'not_found' });
+  res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' });
+  res.end(fs.readFileSync(file));
 }
 
 // ---------- 本机的 AI ----------

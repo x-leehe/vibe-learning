@@ -65,7 +65,7 @@ let setZoomRef = null;
 .vlp-chip-x:hover{opacity:1}
 .vlp-flow{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 /* 两列：左边是「返回 + 搜索框 + 对话列表」，右边才是对话 */
-.vlp-page{flex-direction:row}
+.vlp-page{flex-direction:row}.vlp-frame{flex:1;width:100%;height:100%;border:0;display:block;background:var(--dsw-alias-bg-base, #111)}
 .vlp-side{flex:none;width:283px;min-width:0;display:flex;flex-direction:column;gap:6px;padding:10px 10px 8px;border-right:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));background:var(--dsw-alias-bg-l2,transparent)}
 .vlp-side-top{display:flex;align-items:center;gap:4px}
 .vlp-back,.vlp-new{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:14px;cursor:pointer}
@@ -653,10 +653,19 @@ let setZoomRef = null;
 
       const header = h('div', { className: 'vlp-head' },
         h('div', { className: 'vlp-title' }, topic ? topic.title : '学习'),
-        slug ? h('button', { className: 'vlp-btn vlp-ghost', onClick: () => window.open(api() + '/' + slug + '/', '_blank') }, '打开网页版') : null,
+        h('button', { className: 'vlp-btn vlp-ghost', onClick: () => window.open(api() + '/app/', '_blank') }, '打开网页版'),
         // 右上角是 dsh 自己的浮层（token 计时等），控件都靠左排，右边留空
         h('div', { className: 'vlp-spacer' }));
 
+      // 学习界面现在就是 chat-demo 那个完整实现（自己的会话列表、输入框、图、深浅色），
+      // 这套两列的旧界面留着当备忘；下面直接把它装进面板。
+      return h('div', { className: 'vlp vlp-page' },
+        h('iframe', {
+          className: 'vlp-frame',
+          src: api() + '/app/',
+          title: 'Vibe Learning',
+          allow: 'clipboard-write; clipboard-read',
+        }));
       // 左边一列：返回 / 搜索 / 对话列表。dsh 的侧栏那一格是 single slot（被工作区占着），
       // 搬不进去，所以做成跟侧栏同宽同色的第二列，视觉上连着。
       const kw = q.trim();

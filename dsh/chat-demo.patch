@@ -1,0 +1,170 @@
+diff --git a/src/components/markdown/Link.tsx b/src/components/markdown/Link.tsx
+index e943bd5..5cf10e4 100644
+--- a/src/components/markdown/Link.tsx
++++ b/src/components/markdown/Link.tsx
+@@ -45,9 +45,16 @@ export const Link = memo(function Link({
+   )
+ })
+ 
+-/** Markdown 图片显示为指向图片地址的链接 */
++/**
++ * Markdown 图片：默认显示为指向图片地址的链接（图片地址来自模型，不可信）。
++ * vibe-learning 版本：本机 serve.mjs 生成的图（同一来源的 /chatfig/…）直接画出来，
++ * 那些图是我们自己画的 SVG，没有外链风险。
++ */
+ export function ImageAsLink({ node }: { node: Image }) {
+   const url = sanitizeUrl(node.url)
++  if (url && typeof window !== 'undefined' && url.startsWith(window.location.origin + '/chatfig/')) {
++    return <img src={url} alt={node.alt ?? ''} title={node.title ?? ''} loading="lazy" />
++  }
+   return (
+     <a href={url} title={node.title ?? ''} target="_blank" rel="noreferrer">
+       {url}
+diff --git a/src/components/settings/settingsDialogState.ts b/src/components/settings/settingsDialogState.ts
+index 8435577..58d86b3 100644
+--- a/src/components/settings/settingsDialogState.ts
++++ b/src/components/settings/settingsDialogState.ts
+@@ -1,3 +1,4 @@
++import { API_ORIGIN } from '../../services/api/client.js'
+ import { create } from 'zustand'
+ import { useSettings } from '../../services/settings.js'
+ 
+@@ -15,11 +16,17 @@ export const openSettings = (section: SettingsSection) =>
+ 
+ export const closeSettings = () => useSettingsDialog.setState({ open: false })
+ 
+-/** 没有 API Key 时打开设置并选中 API Key 所在的「数据管理」，返回是否已有 Key */
++/**
++ * 没有 API Key 时打开设置并选中 API Key 所在的「数据管理」，返回是否已有 Key。
++ * vibe-learning 版本由本机 serve.mjs 同源托管，回答走本机 dsh，不需要 Key。
++ */
+ export const ensureApiKey = () => {
+   if (useSettings.getState().apiKey) {
+     return true
+   }
++  if (window.location.origin === API_ORIGIN) {
++    return true
++  }
+   openSettings('data')
+   return false
+ }
+diff --git a/src/i18n/en.ts b/src/i18n/en.ts
+index 2d49027..63a8b6e 100644
+--- a/src/i18n/en.ts
++++ b/src/i18n/en.ts
+@@ -14,7 +14,7 @@ export const en = {
+     'Chats or attachments have not been saved locally. Retry before closing this page.',
+   sessionDeleteFailed: 'Unable to delete this chat. Please try again.',
+   settings: 'Settings',
+-  appName: 'API usage demo',
++  appName: 'Vibe Learning',
+   deleteSessionModalContentTitle: 'Delete chat?',
+   deleteSessionWithFilesDescription:
+     'This chat and its uploaded files will be permanently deleted and cannot be recovered. Delete this chat?',
+diff --git a/src/i18n/zh.ts b/src/i18n/zh.ts
+index d99f058..7c12fbf 100644
+--- a/src/i18n/zh.ts
++++ b/src/i18n/zh.ts
+@@ -11,7 +11,7 @@ export const zh = {
+   sessionSaveFailed: '对话或附件尚未保存到本机，关闭页面可能丢失，请重试',
+   sessionDeleteFailed: '删除对话失败，请重试',
+   settings: '设置',
+-  appName: 'API 使用 demo',
++  appName: 'Vibe Learning',
+   deleteSessionModalContentTitle: '永久删除对话',
+   deleteSessionWithFilesDescription: '删除后，该对话及其中上传的文件将不可恢复。确认删除吗？',
+   cancel: '取消',
+diff --git a/src/index.html b/src/index.html
+index 91df5f9..3daeb42 100644
+--- a/src/index.html
++++ b/src/index.html
+@@ -4,7 +4,7 @@
+     <meta charset="utf-8" />
+     <meta name="viewport" content="width=device-width,initial-scale=1" />
+     <meta name="theme-color" content="#ffffff" />
+-    <title>API 使用 demo</title>
++    <title>Vibe Learning</title>
+   </head>
+   <body>
+     <div id="root"></div>
+diff --git a/src/services/api/client.ts b/src/services/api/client.ts
+index 5f6883c..8d76859 100644
+--- a/src/services/api/client.ts
++++ b/src/services/api/client.ts
+@@ -10,8 +10,11 @@ import type {
+   MessageStreamEvent,
+ } from './types.js'
+ 
+-/** 构建期 API 地址，默认 https://api.deepseek.com；本地开发支持开发服务器代理 */
+-export const API_ORIGIN = __API_ORIGIN__
++/**
++ * API 地址。构建期注入（默认 https://api.deepseek.com）；vibe-learning 构建时注入空串，
++ * 于是退回同一个源 —— 页面由本机的 serve.mjs 一起托管，请求天然同源，不需要可配置的 API Key。
++ */
++export const API_ORIGIN = __API_ORIGIN__ || window.location.origin
+ /** Anthropic 兼容接口的前缀 */
+ const ANTHROPIC_BASE_URL = `${API_ORIGIN}/anthropic/v1`
+ /** 引用 Files API 上传的图片、调用 Anthropic 兼容 Files API 时必须携带 */
+@@ -103,34 +106,47 @@ export const verifyApiKey = async (apiKey: string, signal?: AbortSignal): Promis
+  * POST /anthropic/v1/files 上传附件（不设过期时间，会话里的历史附件一直可用）。
+  * purpose 为 null 时不传该字段（图片）；purpose 必须排在 file 之前。
+  */
++const readAsDataUrl = (blob: Blob) =>
++  new Promise<string>((resolve, reject) => {
++    const reader = new FileReader()
++    reader.onload = () => resolve(String(reader.result))
++    reader.onerror = () => reject(reader.error)
++    reader.readAsDataURL(blob)
++  })
++
++/**
++ * 上传附件。vibe-learning 版本：不走 Anthropic Files API，改成 POST /api/upload（JSON + base64），
++ * 由本机的 serve.mjs 落盘到学习项目里；返回的对象只需要 id 和文件名。
++ */
+ export const uploadFile = async (
+   apiKey: string,
+   file: File,
+   purpose: FilePurpose | null,
+   signal?: AbortSignal
+ ): Promise<FileObject> => {
+-  const form = new FormData()
+-  if (purpose) {
+-    form.append('purpose', purpose)
+-  }
+-  form.append('file', purpose === null ? await resizeUploadImage(file, signal) : file)
+-  const response = await request(`${ANTHROPIC_BASE_URL}/files`, {
++  const blob = purpose === null ? await resizeUploadImage(file, signal) : file
++  const response = await request(`${API_ORIGIN}/api/upload`, {
+     method: 'POST',
+-    headers: anthropicHeaders(apiKey, true),
+-    body: form,
++    headers: { 'Content-Type': 'application/json' },
++    body: JSON.stringify({ name: file.name || 'upload.bin', purpose, data: await readAsDataUrl(blob) }),
+     signal,
+   })
+-  return (await response.json()) as FileObject
++  const saved = (await response.json()) as { id: string; filename?: string; media_type?: string; size?: number }
++  return {
++    id: saved.id,
++    type: 'file',
++    filename: saved.filename ?? saved.id,
++    media_type: saved.media_type,
++    size: saved.size,
++    created_at: new Date().toISOString(),
++  } as unknown as FileObject
+ }
+ 
+-/** DELETE /anthropic/v1/files/{file_id} */
++/** DELETE /anthropic/v1/files/{file_id}：本地文件由学习项目自己管，这里不做删除。 */
+ export const deleteFile = async (apiKey: string, fileId: string): Promise<void> => {
+-  await request(`${ANTHROPIC_BASE_URL}/files/${encodeURIComponent(fileId)}`, {
+-    method: 'DELETE',
+-    headers: anthropicHeaders(apiKey, true),
+-  })
++  void apiKey
++  void fileId
+ }
+-
+ const hasFile = (body: CreateMessageRequest) =>
+   body.messages.some(
+     (message) =>

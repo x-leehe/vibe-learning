@@ -100,9 +100,19 @@ dsh 这边的几个坑，改之前先知道：
 
 测试这台机器上一样跑：`node e2e.mjs http://127.0.0.1:4198 "一句话" <截图目录> 120`（本机没装 Chrome 时 `browser.mjs` 会用 Brave）；起测试服务用 `$env:VIBE_LEARNING_HOME`、`$env:VIBE_LEARNING_PORT`，测完 `node serve.mjs stop`。
 
+### 学习界面 = 官方 chat-demo（`web/`）
+
+2026-12 起，学习界面不再是 `template.html`，而是 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo)（`cdf9617`，v0.1.4）的构建产物，放在 `web/`（生成物，别手改；来源与改动见 `web/PATCHES.md`、补丁 `dsh/chat-demo.patch`、构建配置 `dsh/vibe.rspack.config.ts`）。
+
+- `serve.mjs` 用 `GET /app/*` 静态托管 `web/`，根路径 `/` 302 到 `/app/`（老首页挪到 `/home`）。没有 `web/` 时根路径仍回老首页。
+- chat-demo 说的是 Anthropic Messages API。`serve.mjs` 的 `anthropicMessages()` 接 `POST /anthropic/v1/messages`，把 dsh 的 `--json` 事件流翻译成 SSE：先整段攒（因为 dsh 用 `onStatus(reset)` 作废前面的话，SSE 发出去收不回），跑完按 240 字切段 `content_block_delta` 发出去。
+- 图文块（`{"t":"view",…}`）落到 `_chat/<会话>/fig/fig-N.svg`，回答里插一张 `![alt](/chatfig/<会话>/fig-N.svg)`；`standaloneSvg()` 往里加自带的 `<style>`（深浅两套 `:root` 变量）和 **`xmlns`**（少了它 `<img>` 里 `naturalWidth = 0`，显示破图）。
+- 附件：`POST /api/upload` 收 `{name,purpose,data}` 落盘到 `_chat/_uploads/`；带附件时给 dsh 开 `learn` 工具（要 `read_image`），不带就 `none`（它一翻文件就会 reset，聊天里看起来像答一半又重来）。
+- 会话 ID 走 `x-vl-session` 头（chat-demo 没发时统一用 `chat-local`）。
+
 ### dsh 网页里那个面板（`dsh/panel/`）
 
-除了独立页面，还能在 dsh 自己的网页（默认 `http://127.0.0.1:3080`）左边栏点开一个「学习」图标，里面是长得像 dsh 对话界面的学习面板：话题列表在标题栏，消息流、图、输入框都在，回答直接问本机 4178。
+除了独立页面，还能在 dsh 自己的网页（默认 `http://127.0.0.1:3080`）左边栏点开一个「学习」图标。面板现在**就是一个 iframe**，装载 `/app/` 那个 chat-demo 界面（`dsh/panel/client.js` 里 `return h('div', {className:'vlp vlp-page'}, h('iframe',{src: api()+'/app/'}))`），所以会话列表、输入框、图、深浅色都跟网页版一致；进面板时用 `ctx.layout.toggleSidebar()` 把 dsh 侧栏收成图标轨道，阅读宽度全给学习界面。旧的两列界面（返回/搜索框/对话列表）留在同一个文件里当备用。
 
 装它（只需一次）：
 
