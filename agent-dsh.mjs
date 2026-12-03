@@ -21,29 +21,42 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
+// dsh 插件（边生成边吐字），路径写成 / 分隔，塞进 YAML 里不会出转义问题
+const STREAM_PLUGIN = path.join(HERE, 'dsh', 'vl-stream.mjs').replace(/\\/g, '/');
+
 // 叠加在 dsh-base 上的配置：打开凭证、选模型、关掉 shell 工具。改模型改这个文件。
 export const PATCH = process.env.VIBE_LEARNING_PATCH || path.join(HERE, 'dsh', 'vibe.patch.yml');
 
 // 写给页面的名字（真正用哪个模型在 dsh/vibe.patch.yml 里改，这里只负责报给页面）
 const MODEL = process.env.VIBE_LEARNING_MODEL || 'deepseek-v4-pro';
 
-// 页面/面板上临时换模型或思考强度时，复制一份 patch 改一行，用完就删。
-// 传了才这么干；不传就直接用 PATCH，跟以前一模一样。
-// 只负责把选中的 model 写进去：别的 provider 是 dsh 那边自己的事，这里不掺和。
+// 页面/面板上临时换模型或思考强度时，复制一份 patch 改几行，用完就删。
+// 除了 DeepSeek，他自己在 dsh 里配的 provider（llm-pi-ai 块）也一并带上，
+// 否则 headless 只认得 deepseek-official，选别的模型会报「找不到 provider」。
 function patchWith(model, effort) {
-  if (!model && !effort) return { file: PATCH, temp: false };
   let text;
   try { text = fs.readFileSync(PATCH, 'utf8'); } catch { return { file: PATCH, temp: false }; }
   if (model) {
     text = text.replace(/^(\s*model:\s*).*$/m, (_, p) => p + model);
-    // DeepSeek 以外的模型不认 reasoningEffort（dsh 会报 UNSUPPORTED_REASONING_EFFORT），删掉那一行
-    if (!/^deepseek/i.test(model)) text = text.replace(/^\s*reasoningEffort:.*(\r?\n)?/m, '');
+    const pick = listModels().find((m) => m.model === model);
+    if (pick && pick.provider && !/^deepseek/i.test(pick.provider)) {
+      text = text.replace(/^(\s*provider:\s*).*$/m, (_, p) => p + pick.provider);
+      const pi = piAiBlock();
+      if (pi && !/id:\s*llm-pi-ai/.test(text)) text = text.trimEnd() + '\n' + pi + '\n';
+    }
+    // 选中的模型不认思考强度（面板没给它那份下拉）时，把 reasoningEffort 删掉，免得 dsh 报错；
+    // 认的（DeepSeek、他自己在 dsh 里配了 reasoningEfforts 的那几家）原样留着。
+    if (!effort && !((pick && pick.effort) || /^deepseek/i.test(model))) {
+      text = text.replace(/^\s*reasoningEffort:.*(\r?\n)?/m, '');
+    }
   }
   if (effort && !/^\s*reasoningEffort:/m.test(text)) {
     text = text.replace(/^(\s*model:\s*.*)$/m, (_, line) => `${line}\n    reasoningEffort: ${effort}`);
   } else if (effort) {
     text = text.replace(/^(\s*reasoningEffort:\s*).*$/m, (_, p) => p + effort);
   }
+  // insert 里的相对路径是按 profile 目录解析的，插件文件在仓库里，换成绝对路径才找得到
+  text = text.replace(/^(\s*name:\s*)\.[\\/]vl-stream\.mjs\s*$/m, (_, p) => p + STREAM_PLUGIN);
   const file = path.join(os.tmpdir(), `vibe-learning-${process.pid}-${Date.now().toString(36)}.patch.yml`);
   try { fs.writeFileSync(file, text); } catch { return { file: PATCH, temp: false }; }
   return { file, temp: true };
@@ -83,7 +96,7 @@ export function listModels() {
   let provider = '';
   let group = '';
   let inModels = false;
-  let model = '';
+  let lastIdx = -1; // 上一个 push 进来的模型，name / reasoningEfforts 都挂它身上
   for (const raw of lines) {
     if (!raw.trim()) continue;
     const indent = raw.length - raw.replace(/^\s+/, '').length;
@@ -98,7 +111,7 @@ export function listModels() {
       provider = line.slice(0, -1);
       group = provider;
       inModels = false;
-      model = '';
+      lastIdx = -1;
       continue;
     }
     if (d === 4 && /^displayName:\s*/.test(line)) {
@@ -108,17 +121,20 @@ export function listModels() {
     if (d === 4 && /^models:\s*$/.test(line)) { inModels = true; continue; }
     if (d <= 2) inModels = false; // 回到别的键
     if (!inModels || !provider) continue;
+    if (d <= 6) lastIdx = -1;
     if (d === 6 && /^-\s*id:\s*/.test(line)) {
-      model = line.replace(/^-\s*id:\s*/, '').replace(/^["']|["']$/g, '');
-      out.push({ provider, model, name: model, group, effort: false });
+      const id = line.replace(/^-\s*id:\s*/, '').replace(/^["']|["']$/g, '');
+      out.push({ provider, model: id, name: id, group, effort: false });
+      lastIdx = out.length - 1;
       continue;
     }
-    if (d === 8 && /^name:\s*/.test(line) && model) {
-      const name = line.replace(/^name:\s*/, '').replace(/^["']|["']$/g, '');
-      const last = out[out.length - 1];
-      if (last && last.model === model) last.name = name;
-      model = '';
+    if (lastIdx < 0) continue;
+    if (d === 8 && /^name:\s*/.test(line)) {
+      out[lastIdx].name = line.replace(/^name:\s*/, '').replace(/^["']|["']$/g, '');
+      continue;
     }
+    // 模型自己声明了档位表（reasoningEfforts:），就说明它认思考强度
+    if (/^reasoningEfforts:\s*$/.test(line)) out[lastIdx].effort = true;
   }
   return out;
 }
