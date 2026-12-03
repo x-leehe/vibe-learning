@@ -27,6 +27,102 @@ export const PATCH = process.env.VIBE_LEARNING_PATCH || path.join(HERE, 'dsh', '
 // 写给页面的名字（真正用哪个模型在 dsh/vibe.patch.yml 里改，这里只负责报给页面）
 const MODEL = process.env.VIBE_LEARNING_MODEL || 'deepseek-v4-pro';
 
+// 页面/面板上临时换模型或思考强度时，复制一份 patch 改一行，用完就删。
+// 传了才这么干；不传就直接用 PATCH，跟以前一模一样。
+// 只负责把选中的 model 写进去：别的 provider 是 dsh 那边自己的事，这里不掺和。
+function patchWith(model, effort) {
+  if (!model && !effort) return { file: PATCH, temp: false };
+  let text;
+  try { text = fs.readFileSync(PATCH, 'utf8'); } catch { return { file: PATCH, temp: false }; }
+  if (model) {
+    text = text.replace(/^(\s*model:\s*).*$/m, (_, p) => p + model);
+    // DeepSeek 以外的模型不认 reasoningEffort（dsh 会报 UNSUPPORTED_REASONING_EFFORT），删掉那一行
+    if (!/^deepseek/i.test(model)) text = text.replace(/^\s*reasoningEffort:.*(\r?\n)?/m, '');
+  }
+  if (effort && !/^\s*reasoningEffort:/m.test(text)) {
+    text = text.replace(/^(\s*model:\s*.*)$/m, (_, line) => `${line}\n    reasoningEffort: ${effort}`);
+  } else if (effort) {
+    text = text.replace(/^(\s*reasoningEffort:\s*).*$/m, (_, p) => p + effort);
+  }
+  const file = path.join(os.tmpdir(), `vibe-learning-${process.pid}-${Date.now().toString(36)}.patch.yml`);
+  try { fs.writeFileSync(file, text); } catch { return { file: PATCH, temp: false }; }
+  return { file, temp: true };
+}
+
+// 用户 dsh 的家目录；他配的模型都在 profiles/<name>/cordis.patch.yml 里
+function dshHome() {
+  return process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
+}
+
+// 把 web profile 里 llm-pi-ai 那一整块原样切出来（顶层条目：行首没有空格、以 - 开头）
+function piAiBlock() {
+  let text;
+  try { text = fs.readFileSync(path.join(dshHome(), 'profiles', 'web', 'cordis.patch.yml'), 'utf8'); } catch { return ''; }
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((l) => l.trim() === '- id: llm-pi-ai');
+  if (start < 0) return '';
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (/^-/.test(lines[i])) { end = i; break; }
+  }
+  return lines.slice(start, end).join('\n').trimEnd();
+}
+
+// 面板的模型下拉：两个 DeepSeek 之外，再加上他自己 dsh 里配好的 provider / model。
+// 只认 llm-pi-ai 那块的形状：providers: → <键>: → displayName / models: → - id: / name:
+export function listModels() {
+  const out = [
+    { provider: 'deepseek-official', model: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro', group: 'DeepSeek', effort: true },
+    { provider: 'deepseek-official', model: 'deepseek-flash', name: 'DeepSeek Flash', group: 'DeepSeek', effort: true },
+  ];
+  const block = piAiBlock();
+  if (!block) return out;
+  const lines = block.split('\n');
+  let inProviders = false;
+  let base = 0; // providers: 那一行的缩进，下面都按它算
+  let provider = '';
+  let group = '';
+  let inModels = false;
+  let model = '';
+  for (const raw of lines) {
+    if (!raw.trim()) continue;
+    const indent = raw.length - raw.replace(/^\s+/, '').length;
+    const line = raw.trim();
+    if (!inProviders) {
+      if (/^providers:\s*$/.test(line)) { inProviders = true; base = indent; }
+      continue;
+    }
+    const d = indent - base;
+    // provider 键：比 providers: 多缩进 2，以冒号结尾、不是列表项
+    if (d === 2 && /^[A-Za-z0-9._-]+:\s*$/.test(line)) {
+      provider = line.slice(0, -1);
+      group = provider;
+      inModels = false;
+      model = '';
+      continue;
+    }
+    if (d === 4 && /^displayName:\s*/.test(line)) {
+      group = line.replace(/^displayName:\s*/, '').replace(/^["']|["']$/g, '');
+      continue;
+    }
+    if (d === 4 && /^models:\s*$/.test(line)) { inModels = true; continue; }
+    if (d <= 2) inModels = false; // 回到别的键
+    if (!inModels || !provider) continue;
+    if (d === 6 && /^-\s*id:\s*/.test(line)) {
+      model = line.replace(/^-\s*id:\s*/, '').replace(/^["']|["']$/g, '');
+      out.push({ provider, model, name: model, group, effort: false });
+      continue;
+    }
+    if (d === 8 && /^name:\s*/.test(line) && model) {
+      const name = line.replace(/^name:\s*/, '').replace(/^["']|["']$/g, '');
+      const last = out[out.length - 1];
+      if (last && last.model === model) last.name = name;
+      model = '';
+    }
+  }
+  return out;
+}
+
 // 一次交给页面多少字、隔多久（页面每帧最多重画一次，小步交过去看起来像在写）
 const CHUNK = 300;
 const TICK = 8;
@@ -110,11 +206,13 @@ function errorCode(reason, stderr) {
   return 'upstream_error';
 }
 
-export function startDshAgent({ prompt, cwd, tools, onDelta = () => {}, onStatus = () => {} }) {
+export function startDshAgent({ prompt, cwd, tools, model = '', effort = '', onDelta = () => {}, onStatus = () => {} }) {
   const mode = MODE[tools] ?? 'read-only';
+  const patch = patchWith(model, effort);
+  const used = model || MODEL;
   // --patch 是启动器的参数，要写在 --profile 后面、app 参数前面
   const args = [
-    '--profile', 'headless', '--patch', PATCH,
+    '--profile', 'headless', '--patch', patch.file,
     '--json', '--permission-mode', mode, '--approval-policy', 'never',
     ...sourceDirs(cwd).flatMap((d) => ['--add-dir', d]),
     '-', // 材料从 stdin 读：它很长，走命令行会被转义搅坏
@@ -144,7 +242,8 @@ export function startDshAgent({ prompt, cwd, tools, onDelta = () => {}, onStatus
     over = true;
     queue.length = 0;
     if (timer) { clearTimeout(timer); timer = 0; }
-    settle(o);
+    if (patch.temp) { try { fs.unlinkSync(patch.file); } catch { /* 已经没了 */ } }
+    settle({ ...o, model: used });
   };
   // 一小块一小块交给页面；收完了才交结果（插件送逐字时不走这条路）
   const pump = () => {
@@ -155,7 +254,7 @@ export function startDshAgent({ prompt, cwd, tools, onDelta = () => {}, onStatus
       if (over) { pumping = false; return; }
       if (!queue.length) {
         pumping = false;
-        if (closed) finish({ text: finalText || text, model: MODEL });
+        if (closed) finish({ text: finalText || text, model: used });
         return;
       }
       const piece = queue[0];
@@ -210,7 +309,7 @@ export function startDshAgent({ prompt, cwd, tools, onDelta = () => {}, onStatus
       closed = true;
       // 分几步走的回答：逐字流里已经含了前面几步的字，别被最后一步的定稿截短
       if (live && text && finalText && text.length > finalText.length && text.endsWith(finalText)) finalText = text;
-      if (live || !queue.length) finish({ text: finalText, model: MODEL });
+      if (live || !queue.length) finish({ text: finalText, model: used });
       else pump();
     } else if (e.type === 'status' && e.phase === 'turn_end' && e.reason && !finalReason) {
       finalReason = e.reason;
@@ -219,10 +318,10 @@ export function startDshAgent({ prompt, cwd, tools, onDelta = () => {}, onStatus
 
   child.on('close', (code) => {
     if (over) return;
-    if (closed) { finish({ text: finalText || text, model: MODEL }); return; }
+    if (closed) { finish({ text: finalText || text, model: used }); return; }
     if (stderr.trim()) console.error(new Date().toISOString(), 'dsh headless：', stderr.trim().slice(-800));
     const reason = finalReason ?? { kind: code === 0 ? 'completed' : 'error' };
-    if (code === 0 && (finalText || text)) finish({ text: finalText || text, model: MODEL });
+    if (code === 0 && (finalText || text)) finish({ text: finalText || text, model: used });
     else finish({ error: errorCode(reason, stderr), message: stderr.trim().slice(-400), text });
   });
 

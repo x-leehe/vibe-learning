@@ -18,7 +18,7 @@ import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { HERE, SLUG, embed, renderTopic, codeRev, listTopics, listModels } from './render.mjs';
 // Windows 上用本机的 dsh（DeepSeek Harness）当回答的 AI；macOS/Linux 上还是 Claude Code
-import { startDshAgent } from './agent-dsh.mjs';
+import { startDshAgent, listModels as dshModels } from './agent-dsh.mjs';
 
 // 数据目录和端口：环境变量 VIBE_LEARNING_HOME、VIBE_LEARNING_PORT 可以换（VISUAL_LEARNING_* 是旧名字，也认）
 const ROOT = process.env.VIBE_LEARNING_HOME || process.env.VISUAL_LEARNING_HOME || path.join(os.homedir(), '.vibe-learning');
@@ -149,7 +149,8 @@ async function handle(req, res) {
   }
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   if (req.method !== 'GET') {
-    if (!crossed && !ALLOWED_HOSTS.some((h) => origin === 'http://' + h)) return json(res, 403, { error: 'origin' });
+    // 没有 Origin 的是本机脚本（curl、node、健康检查）；带 Origin 的必须是自己或 dsh 网页
+    if (origin !== undefined && !crossed) return json(res, 403, { error: 'origin' });
     if (req.method !== 'DELETE' && !String(req.headers['content-type'] ?? '').startsWith('application/json')) return json(res, 415, { error: 'type' });
   }
   const url = new URL(req.url, BASE);
@@ -171,6 +172,7 @@ async function handle(req, res) {
     if (req.method === 'GET' && parts[1] === 'home') return json(res, 200, homeData());
     // 回答格式（answer-spec.md）原文：学习页自己嵌了一份，dsh 里的面板也拿去拼 prompt
     if (req.method === 'GET' && parts[1] === 'spec') return json(res, 200, { spec: fs.readFileSync(path.join(HERE, 'answer-spec.md'), 'utf8') });
+    if (req.method === 'GET' && parts[1] === 'models') return json(res, 200, { models: modelChoices() });
     if (req.method === 'POST' && parts[1] === 'new') return newTopic(req, res);
     if (req.method === 'DELETE' && parts[1] === 'project') return deleteTopic(res, url.searchParams.get('slug'));
     return json(res, 404, { error: 'not_found' });
@@ -239,6 +241,21 @@ async function handle(req, res) {
       return ask(req, res, dir);
     case 'GET files':
       return json(res, 200, { files: listFiles(dir) });
+    case 'POST upload': {
+      // 学习者自己塞进来的资料（面板上的「+ 资料」）：只收纯文本，落在 files/ 里，AI 读得到
+      const body = await readBody(req, res);
+      if (body === undefined) return;
+      const text = typeof body?.text === 'string' ? body.text : '';
+      if (!text.trim()) return json(res, 400, { error: 'text' });
+      if (Buffer.byteLength(text, 'utf8') > MAX_FILE) return json(res, 413, { error: 'too_large' });
+      const name = String(body?.name ?? '').replace(/[\\/:*?"<>|]/g, '_').trim().slice(-80) || 'note.md';
+      const base = path.join(dir, 'files');
+      fs.mkdirSync(base, { recursive: true });
+      const f = path.join(base, name);
+      if (!f.startsWith(base + path.sep)) return json(res, 400, { error: 'name' });
+      fs.writeFileSync(f, text);
+      return json(res, 200, { name, size: Buffer.byteLength(text, 'utf8') });
+    }
     case 'GET file': {
       const f = filePath(dir, p.get('name'));
       if (!f || !fs.existsSync(f)) return json(res, 404, { error: 'not_found' });
@@ -490,13 +507,22 @@ async function ask(req, res, dir) {
   if (!turns.length) return json(res, 400, { error: 'turns' });
   const useTools = body.tools !== false;
   if (useTools) fs.mkdirSync(path.join(dir, 'files'), { recursive: true });
+  // 面板上选的模型 / 思考强度 / 讲解风格（都可不传，回落到 dsh/vibe.patch.yml 和 spec 的默认）
+  const model = pickModel(body?.model);
+  const effort = EFFORT_CHOICES.includes(body?.effort) ? body.effort : '';
+  const style = typeof body?.style === 'string' ? body.style.trim().slice(0, 160) : '';
+  let prompt = flatten(turns);
+  if (style) prompt += '\n\n【讲解风格】' + style;
 
   res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' });
   const send = (o) => { if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(o) + '\n'); };
   const run = runAgent({
-    prompt: flatten(turns),
+    prompt,
     cwd: dir,
     tools: useTools ? 'learn' : 'none',
+    provider,
+    model,
+    effort,
     onDelta: (d) => send({ delta: d }),
     // 它去查资料了：告诉页面在查什么；之前说的话作废，回答以查完之后的为准
     // reset：这句话之前的字作废（去查资料了）。dsh 插件送逐字时页面已经画出来了，不清
@@ -514,6 +540,20 @@ async function ask(req, res, dir) {
 // 读：默认只读得到这个项目的文件夹（工作目录）和 sources 里写的路径（--add-dir）；settings.json 里 readAnywhere 为 true 时整台电脑都能读
 // 返回 { done: Promise<{ text, model } 或 { error, message, text }>, kill }
 const SYSTEM = '你在学习者自己电脑上的学习页面里当导师。回答格式、规则和材料都在用户消息里，严格照着做。';
+// 面板/页面能选的模型和思考强度：模型列表就是他自己 dsh 里配的那些（见 agent-dsh.mjs 的 listModels）
+const EFFORT_CHOICES = ['off', 'low', 'high'];
+let modelsCache = null;
+function modelChoices() {
+  if (!modelsCache) {
+    try { modelsCache = dshModels(); } catch { modelsCache = []; }
+  }
+  return modelsCache;
+}
+// 只接受列表里真有的模型名，免得面板传个乱写的名字把 dsh 弄崩
+function pickModel(model) {
+  if (typeof model !== 'string' || !model) return '';
+  return modelChoices().some((m) => m.model === model) ? model : '';
+}
 // 只有一档：Opus，思考力度 high。xhigh 一个回答常要一到四分钟；medium 和 low 快不了多少，还常把 JSON 写坏，页面就丢字丢图
 const CLAUDE_MODEL = 'opus';
 const CLAUDE_EFFORT = 'high';
@@ -553,9 +593,9 @@ function runAgent(opts) {
   run.done.then(() => { set.delete(run); if (!set.size && RUNS.get(opts.cwd) === set) RUNS.delete(opts.cwd); });
   return run;
 }
-function startAgent({ prompt, cwd, tools, onDelta = () => {}, onStatus = () => {} }) {
+function startAgent({ prompt, cwd, tools, model = '', effort = '', onDelta = () => {}, onStatus = () => {} }) {
   // Windows（或设了 VIBE_LEARNING_AGENT=dsh）：交给本机的 dsh，见 agent-dsh.mjs
-  if (USE_DSH) return startDshAgent({ prompt, cwd, tools, onDelta, onStatus });
+  if (USE_DSH) return startDshAgent({ prompt, cwd, tools, model, effort, onDelta, onStatus });
   const env = { ...process.env };
   for (const k of SESSION_ENV) delete env[k];
   const t = CLAUDE_TOOLS[tools];
