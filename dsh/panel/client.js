@@ -67,7 +67,7 @@ let setZoomRef = null;
 .vlp-chip-x:hover{opacity:1}
 .vlp-flow{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 /* 两列：左边是「返回 + 搜索框 + 对话列表」，右边才是对话 */
-.vlp-page{flex-direction:row}.vlp-frame{flex:1;width:100%;height:100%;border:0;display:block;background:var(--dsw-alias-bg-base, #111)}
+.vlp-page{flex-direction:row}.vlp-open{position:absolute;top:46px;right:12px;z-index:5;border:1px solid var(--dsw-alias-border-l1, rgba(128,128,128,.35));background:var(--dsw-alias-bg-elevated, #1b1f26);color:var(--dsw-alias-text-1, #e6e6e6);font-size:12px;line-height:1;padding:6px 10px;border-radius:8px;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.28)}.vlp-open:hover{background:var(--dsw-alias-bg-hover, #262c35)}.vlp-stack{position:relative;flex-direction:column;min-height:0;height:100%}.vlp-frame{flex:1;width:100%;height:100%;border:0;display:block;background:var(--dsw-alias-bg-base, #111)}
 .vlp-side{flex:none;width:283px;min-width:0;display:flex;flex-direction:column;gap:6px;padding:10px 10px 8px;border-right:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));background:var(--dsw-alias-bg-l2,transparent)}
 .vlp-side-top{display:flex;align-items:center;gap:4px}
 .vlp-back,.vlp-new{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:14px;cursor:pointer}
@@ -677,7 +677,9 @@ let setZoomRef = null;
         };
       };
       const src = api() + '/app/?embed=1&lang=zh&theme=' + (readDark() ? 'dark' : 'light');
-      return h('div', { className: 'vlp vlp-page' },
+      // 插件分发、不建桌面图标：这里给一条去网页版的路（网页版才有主题/语言/导入导出这些设置）
+      // 「浏览器打开」这个入口放在界面自己的侧栏顶部（那里不会被 dsh 右上角的浮层挡住）
+      return h('div', { className: 'vlp vlp-stack' },
         h('iframe', {
           ref: (el) => {
             vlThemeStop();

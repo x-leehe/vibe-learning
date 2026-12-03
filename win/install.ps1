@@ -9,7 +9,7 @@
 #   1. 找一个 18 版以上的 Node
 #   2. 找一个 dsh（DeepSeek Harness）：回答靠它
 #   3. 把程序放到 %USERPROFILE%\.dsh\skills\vibe-learning\（它同时是 dsh 的 skill，说「用 vibe-learning」就能用）
-#   4. 桌面和开始菜单各放一个 Vibe Learning 图标（双击不留控制台窗口），然后打开首页
+#   4. 后台把学习服务起起来（不留控制台、不建桌面/开始菜单图标：入口是 dsh 面板和浏览器）
 # 学习记录在 %USERPROFILE%\.vibe-learning\，更新时不动。
 #
 # 环境变量（平时不用）：VIBE_LEARNING_DIR（装到哪）、VIBE_LEARNING_HOME（数据目录）、
@@ -71,24 +71,27 @@ if ($NoCopy) {
 $serve = Join-Path $dir 'serve.mjs'
 if (-not (Test-Path $serve)) { Fail "$dir 里没有 serve.mjs，装的东西不对。" }
 
-# ---------- 4. 快捷方式 ----------
-Step '做图标'
-$vbs = Join-Path $dir 'win\launch.vbs'
-$ico = Join-Path $dir 'win\vibe-learning.ico'
-$shell = New-Object -ComObject WScript.Shell
-$targets = @(
+# ---------- 4. 起服务 ----------
+# 以插件形式分发，不建桌面/开始菜单图标：入口是 dsh 网页左侧栏的「学习」，
+# 以及面板右上角「在浏览器打开 ↗」。这里只把服务在后台拉起来（没有窗口）。
+# 老版本会在桌面和开始菜单放图标；插件分发改用 dsh 面板当入口，这里顺手清掉
+foreach ($old in @(
   (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Vibe Learning.lnk'),
   (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Vibe Learning.lnk')
-)
-foreach ($t in $targets) {
-  $lnk = $shell.CreateShortcut($t)
-  $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\wscript.exe'
-  $lnk.Arguments = '"' + $vbs + '"'
-  $lnk.WorkingDirectory = $dir
-  if (Test-Path $ico) { $lnk.IconLocation = "$ico,0" }
-  $lnk.Description = 'Vibe Learning：在本机打开学习页'
-  $lnk.Save()
-  Write-Host "  $t"
+)) {
+  if (Test-Path $old) { Remove-Item $old -Force; Write-Host "  清掉了旧图标：$old" }
+}
+$vbs = Join-Path $dir 'win\launch.vbs'
+if (-not $NoOpen -and -not $env:VIBE_LEARNING_NO_OPEN) {
+  Step '启动学习服务'
+  Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\wscript.exe') -ArgumentList ('"' + $vbs + '"') -WindowStyle Hidden
+  $up = $false
+  for ($i = 0; $i -lt 20; $i++) {
+    Start-Sleep -Milliseconds 400
+    try { Invoke-WebRequest 'http://127.0.0.1:4178/__vl' -UseBasicParsing -TimeoutSec 2 | Out-Null; $up = $true; break } catch { }
+  }
+  if ($up) { Write-Host '  已经起来了：http://127.0.0.1:4178/app/' }
+  else { Write-Host '  服务没起来（第一次可能要几秒）。手动起：node serve.mjs run' -ForegroundColor Yellow }
 }
 
 # ---------- 5. dsh 网页里的「学习」面板 ----------
@@ -111,12 +114,10 @@ if (-not $NoPanel -and $dsh -and (Test-Path $profileDir)) {
   }
 }
 
-# ---------- 6. 打开 ----------
+# ---------- 6. 入口 ----------
 $data = if ($env:VIBE_LEARNING_HOME) { $env:VIBE_LEARNING_HOME } else { Join-Path $env:USERPROFILE '.vibe-learning' }
-if ($NoOpen -or $env:VIBE_LEARNING_NO_OPEN) {
-  Write-Host "`n装好了。双击桌面上的 Vibe Learning 就能打开（学习记录在 $data）。" -ForegroundColor Green
-} else {
-  Step '打开首页'
-  Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\wscript.exe') -ArgumentList ('"' + (Join-Path $dir 'win\launch.vbs') + '"') -WindowStyle Hidden
-  Write-Host "`n装好了，浏览器里应该已经打开了学习页（学习记录在 $data）。" -ForegroundColor Green
-}
+Write-Host ""
+Write-Host "装好了（学习记录在 $data）。" -ForegroundColor Green
+Write-Host "  · 打开方式一：刷新 dsh 网页，左侧栏点「学习」"
+Write-Host "  · 打开方式二：面板右上角「在浏览器打开 ↗」→ http://127.0.0.1:4178/app/"
+Write-Host "  · 没建桌面/开始菜单图标（插件分发，不需要）"

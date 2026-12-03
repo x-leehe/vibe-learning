@@ -259,6 +259,77 @@ index 8435577..58d86b3 100644
    openSettings('data')
    return false
  }
+diff --git a/src/components/sider/Sider.module.css b/src/components/sider/Sider.module.css
+index 053be7e..aba322b 100644
+--- a/src/components/sider/Sider.module.css
++++ b/src/components/sider/Sider.module.css
+@@ -118,6 +118,7 @@
+ }
+ 
+ .bottom {
++  position: relative;
+   display: flex;
+   flex-shrink: 0;
+   height: 64px;
+@@ -245,3 +246,20 @@
+     line-height: 22px;
+   }
+ }
++
++.openBrowser {
++  position: absolute;
++  right: 10px;
++  bottom: 14px;
++  color: var(--dsw-alias-label-secondary, #8b93a1);
++  font-size: 12px;
++  line-height: 1;
++  text-decoration: none;
++  white-space: nowrap;
++}
++
++.openBrowser:hover {
++  color: var(--dsw-alias-label-primary, #e6e6e6);
++  text-decoration: underline;
++  text-underline-offset: 2px;
++}
+diff --git a/src/components/sider/Sider.tsx b/src/components/sider/Sider.tsx
+index 2f3cf56..0fe9fdd 100644
+--- a/src/components/sider/Sider.tsx
++++ b/src/components/sider/Sider.tsx
+@@ -2,7 +2,7 @@ import clsx from 'clsx'
+ import { useEffect, useMemo, useState } from 'react'
+ import { useTranslate } from '../../i18n/index.js'
+ import { IconPanelLeftOutline16, IconSettingsOutline16, NewChatIcon } from '../base/icons.js'
+-import { setSiderCollapsed } from '../../services/settings.js'
++import { setSiderCollapsed, vlEmbed } from '../../services/settings.js'
+ import { groupSessions } from '../../services/chat/sessionGroups.js'
+ import { newChat, removeSession, useChatStore } from '../../services/chat/store.js'
+ import type { SessionSummary } from '../../services/chat/types.js'
+@@ -92,12 +92,23 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
+         </div>
+       </div>
+       <div className={styles.bottom}>
+-        <button type="button" className={styles.settings} onClick={() => openSettings('general')}>
++        <button type="button" className={styles.settings} onClick={() => openSettings(vlEmbed.embed ? 'data' : 'general')}>
+           <span className={styles.settingsIcon}>
+             <IconSettingsOutline16 />
+           </span>
+           <span className={styles.settingsLabel}>{t('settings')}</span>
+         </button>
++        {vlEmbed.embed ? (
++          <a
++            className={styles.openBrowser}
++            href={window.location.origin + window.location.pathname}
++            target="_blank"
++            rel="noreferrer"
++            title="在浏览器里打开完整版（主题、语言、导入导出历史都在那边）"
++          >
++            浏览器打开 ↗
++          </a>
++        ) : null}
+       </div>
+       {deleting ? (
+         <Modal
 diff --git a/src/i18n/en.ts b/src/i18n/en.ts
 index 2d49027..63a8b6e 100644
 --- a/src/i18n/en.ts

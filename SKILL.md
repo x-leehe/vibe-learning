@@ -17,11 +17,13 @@ description: 打开 Vibe Learning：一个在本机网页里学东西的小程�
 wscript.exe "$VL\win\launch.vbs"
 ```
 
-不弹窗、不等它结束，后台开好本机服务（`http://127.0.0.1:4178`），再在默认浏览器里打开学习界面（`/app/`，就是官方 chat-demo 那套多会话界面）。桌面上和开始菜单里也有「Vibe Learning」快捷方式，点它效果一样。
+不弹窗、不等它结束，后台开好本机服务（`http://127.0.0.1:4178`），再在默认浏览器里打开学习界面（`/app/`，就是官方 chat-demo 那套多会话界面）。这个产品按 dsh 插件分发，不建桌面/开始菜单图标。
 
 打开以后，用一两句话告诉他学习界面在浏览器里开好了。他是第一次用、或者问怎么用，照下面「怎么用」讲给他。
 
 如果他用的是 dsh 自己的网页（`http://127.0.0.1:3080`），也可以不用浏览器标签：左边栏有个「学习」图标，点开就是同一个界面（面板里直接嵌着 /app/，会话列表、输入框、图都在），背后还是这个 4178 服务。第一次用得先装面板：`dsh plugin --profile web add "$VL\dsh\panel"`。
+
+面板里想切到完整网页版（那里才有主题、语言、导入导出历史这些设置）：点面板顶部右边的「在浏览器打开 ↗」，或直接开 `http://127.0.0.1:4178/app/`。
 
 ## 我想学 X
 
@@ -67,7 +69,7 @@ git -C "$VL" pull
 
 ## 出问题
 
-- **点快捷方式没反应、首页打不开**：运行 `node "$VL\serve.mjs"` 看它说什么；日志在 `~\.vibe-learning\server.log`。端口被占了，告诉他是哪个程序占的。
+- **面板点开是空的、或者首页打不开**：运行 `node "$VL\serve.mjs" run` 看它说什么；日志在 `~\.vibe-learning\server.log`。端口被占了，告诉他是哪个程序占的。
 - **页面上说「找不到 dsh 命令」**：告诉他 dsh 装在哪，或者重装后在 `$VL\dsh\vibe.patch.yml` 旁边设环境变量 `VIBE_LEARNING_DSH` 指向 `dsh.exe`。
 - **页面上说「没有登录」或「连不上」**：在终端跑一句 `dsh headless --json "说一句话看看"` 看能不能通。dsh 的凭证来自它自己的配置，代理要开在系统里（页面里的服务是后台进程，继承的是开机时的环境）。
 - **页面上说模型找不到 / 报 patch 错**：看 `$VL\dsh\vibe.patch.yml` 里的模型名（默认 `deepseek-v4-pro`），dsh 这边认的名字可能是 `deepseek-flash`。
@@ -76,7 +78,7 @@ git -C "$VL" pull
 
 ## 卸载
 
-先 `node "$VL\serve.mjs" stop`，再删掉桌面和开始菜单里的「Vibe Learning」快捷方式和 `$VL` 这个文件夹（它就在 `~\.dsh\skills\vibe-learning`）。学习记录在 `~\.vibe-learning\`，要不要删问他。
+先 `node "$VL\serve.mjs" stop`，再 `dsh plugin --profile web remove vibe-learning`（去掉左侧栏那个入口），最后删掉 `$VL` 这个文件夹（它就在 `~\.dsh\skills\vibe-learning`）。学习记录在 `~\.vibe-learning\`，要不要删问他。
 
 ## 改它
 

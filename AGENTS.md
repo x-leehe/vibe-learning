@@ -83,9 +83,9 @@
 | `agent-dsh.mjs` | 起 `dsh --profile headless --patch dsh/vibe.patch.yml --json …`，把 `text`/`tool_call`/`final` 翻成 `onDelta`/`onStatus`/结果；路径、权限、错误码都在这里 |
 | `dsh/vibe.patch.yml` | 叠在 dsh-base 上的配置：打开被 headless 关掉的 `credentials`/`authorization`、选模型和 `reasoningEffort`、关掉 `tool-pwsh`/`tool-bash`、用一条 `insert` 挂上 `vl-stream.mjs` |
 | `dsh/vl-stream.mjs` | dsh 插件：挂在 `agent/assistant-stream` 上，把每个 `text-delta` 写成一行 `{"type":"vl/text","text":"…"}` 交给 `agent-dsh.mjs`，页面就能边生成边画 |
-| `win/install.ps1` | 安装和更新：查 node 和 dsh、robocopy 到 `%USERPROFILE%\.dsh\skills\vibe-learning`、桌面和开始菜单放「Vibe Learning」快捷方式、打开首页 |
+| `win/install.ps1` | 安装和更新：查 node 和 dsh、robocopy 到 `%USERPROFILE%\.dsh\skills\vibe-learning`、清掉老版本的桌面图标、后台起服务（不建新图标：入口是 dsh 面板）arning」快捷方式、打开首页 |
 | `dsh/panel/` | dsh 网页的客户端插件：左侧栏一个「学习」图标，点开是长得像 dsh 对话界面的学习面板，直接跟本机 4178 说话（`client.js` 是手写的浏览器 bundle，不用构建） |
-| `win/launch.vbs` | 快捷方式指向它：隐藏窗口起 `node serve.mjs`（自带把首页开出来），失败弹 MsgBox |
+| `win/launch.vbs` | 隐藏窗口起 `node serve.mjs`（自带把首页开出来），失败弹 MsgBox；安装脚本和 SKILL 指令都调它 |
 | `win/make-icon.mjs`、`win/vibe-learning.ico` | 用 `mac/icon.svg` 截 256 透明 PNG 再拼成 .ico，快捷方式用它 |
 | `browser.mjs` | 找 Chromium：`CHROME` → Chrome/Edge/Brave 的常见路径；`check.mjs`、`e2e.mjs` 都用它 |
 
