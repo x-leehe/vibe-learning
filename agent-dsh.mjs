@@ -135,6 +135,8 @@ export function listModels() {
     }
     // 模型自己声明了档位表（reasoningEfforts:），就说明它认思考强度
     if (/^reasoningEfforts:\s*$/.test(line)) out[lastIdx].effort = true;
+    // input: [ text, image ] —— 能看图，粘贴的截图它才看得懂
+    if (/^input:\s*\[/.test(line) && /\bimage\b/.test(line)) out[lastIdx].vision = true;
   }
   return out;
 }

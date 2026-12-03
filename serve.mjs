@@ -46,6 +46,7 @@ const COLS = ['qa'];
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
 const MAX_BODY = 1 << 20;
 const MAX_FILE = 512 * 1024;
+const MAX_IMAGE = 8 * 1024 * 1024;
 // 学习者是谁：数据目录下 profile.json 的 learner；没写就用这个
 const DEFAULT_LEARNER = '没有特别说明。当他从零学起：讲真概念、真术语，每个术语紧跟一句大白话；图上的字写成完整的话，不用暗号式的缩写。';
 
@@ -242,19 +243,32 @@ async function handle(req, res) {
     case 'GET files':
       return json(res, 200, { files: listFiles(dir) });
     case 'POST upload': {
-      // 学习者自己塞进来的资料（面板上的「+ 资料」）：只收纯文本，落在 files/ 里，AI 读得到
+      // 学习者自己塞进来的资料（面板上的「+」、粘贴）：文本或图片，落在 files/ 里，AI 读得到
       const body = await readBody(req, res);
       if (body === undefined) return;
-      const text = typeof body?.text === 'string' ? body.text : '';
-      if (!text.trim()) return json(res, 400, { error: 'text' });
-      if (Buffer.byteLength(text, 'utf8') > MAX_FILE) return json(res, 413, { error: 'too_large' });
-      const name = String(body?.name ?? '').replace(/[\\/:*?"<>|]/g, '_').trim().slice(-80) || 'note.md';
+      const raw = String(body?.name ?? '').replace(/[\\/:*?"<>|]/g, '_').trim();
+      const ext = path.extname(raw).toLowerCase();
+      const imgType = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' }[ext];
+      const b64 = typeof body?.data === 'string' ? body.data.replace(/^data:[^,]*,/, '') : '';
+      let buf;
+      if (b64) {
+        // 粘贴/拖进来的图片：走 base64，图片给到 8MB
+        if (!imgType) return json(res, 400, { error: 'type', message: '只收 png / jpg / webp / gif' });
+        buf = Buffer.from(b64, 'base64');
+        if (buf.length > MAX_IMAGE) return json(res, 413, { error: 'too_large', message: '图片上限 8MB' });
+      } else {
+        const text = typeof body?.text === 'string' ? body.text : '';
+        if (!text.trim()) return json(res, 400, { error: 'text' });
+        if (Buffer.byteLength(text, 'utf8') > MAX_FILE) return json(res, 413, { error: 'too_large' });
+        buf = Buffer.from(text, 'utf8');
+      }
+      const name = (raw.slice(-80) || (b64 ? 'image.png' : 'note.md'));
       const base = path.join(dir, 'files');
       fs.mkdirSync(base, { recursive: true });
       const f = path.join(base, name);
       if (!f.startsWith(base + path.sep)) return json(res, 400, { error: 'name' });
-      fs.writeFileSync(f, text);
-      return json(res, 200, { name, size: Buffer.byteLength(text, 'utf8') });
+      fs.writeFileSync(f, buf);
+      return json(res, 200, { name, size: buf.length, image: !!b64 });
     }
     case 'GET file': {
       const f = filePath(dir, p.get('name'));
@@ -520,7 +534,6 @@ async function ask(req, res, dir) {
     prompt,
     cwd: dir,
     tools: useTools ? 'learn' : 'none',
-    provider,
     model,
     effort,
     onDelta: (d) => send({ delta: d }),
