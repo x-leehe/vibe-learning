@@ -1,0 +1,28 @@
+# Vibe Learning 用本机 dsh（DeepSeek Harness）当回答的 AI 时，叠加在 dsh-base 上的配置。
+#
+# 用法见 agent-dsh.mjs：
+#   dsh headless --patch <这个文件> --json --permission-mode <read-only|workspace-write> \
+#     --approval-policy never -
+#
+# headless 组合包默认把交互式凭证关掉了（它假定单次任务用启动时给的凭证），
+# 这里打开，让它用 ~/.dsh 里已经存好的 DeepSeek key。没有 key 的话，先在 dsh 里登录一次。
+- id: credentials
+  disabled: false
+- id: authorization
+  disabled: false
+
+# 回答用的模型。v4-pro 画的图更稳，慢一点、贵一点；想省钱可以换成 deepseek-flash。
+# reasoningEffort 只认 off / low / high / max。high（默认）一答要三分钟到八分钟，页面里等不了；
+# off 十几秒就出，图也够用。想让它多想一会儿再画，改成 low。
+- id: agent-default-model
+  config:
+    provider: deepseek-official
+    model: deepseek-v4-pro
+    reasoningEffort: off
+
+# 产品承诺：AI 只能上网查、只能读写这个学习项目的文件，不能运行命令。
+# dsh base 带 shell 工具（Windows 上是 pwsh，macOS/Linux 上是 bash），这里关掉。
+- id: tool-pwsh
+  disabled: true
+- id: tool-bash
+  disabled: true

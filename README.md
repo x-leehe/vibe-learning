@@ -42,6 +42,17 @@ curl -fsSL https://raw.githubusercontent.com/Tasihi89/vibe-learning/main/install
 2. 中途出错，照报错的话处理。多半是网络：上 GitHub 或 nodejs.org 要开代理的，请用户打开代理再运行一次。
 3. 跑完，把最后「装好了」那一段原样转告用户。
 
+## Windows 上装（用 dsh，不用 Claude Code）
+
+这个 fork 带了 Windows 移植：回答由本机的 [dsh](https://github.com/deepseek-ai/dsh) 生成，不用装 Claude Code。下面 Mac 那套说明仍然适用，差别只是这里说的是 `pwsh`。
+
+```powershell
+git clone https://github.com/x-leehe/vibe-learning "$env:USERPROFILE\.dsh\skills\vibe-learning"
+pwsh -File "$env:USERPROFILE\.dsh\skills\vibe-learning\win\install.ps1"
+```
+
+装好会打开首页，桌面和开始菜单里各多一个「Vibe Learning」。回答用哪个模型、想不想让它多想一会儿，改 `dsh\vibe.patch.yml` 里的 `model` 和 `reasoningEffort`（默认 `deepseek-v4-pro` + `off`，一答十几秒）。
+
 ## 怎么用
 
 - **打开**：点桌面上的「Vibe Learning」（「应用程序」里也有，可以拖到程序坞），或者在 Claude Code 里打 `/vibe-learning`。

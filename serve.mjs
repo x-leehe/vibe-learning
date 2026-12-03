@@ -17,6 +17,8 @@ import readline from 'node:readline';
 import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { HERE, SLUG, embed, renderTopic, codeRev, listTopics, listModels } from './render.mjs';
+// Windows 上用本机的 dsh（DeepSeek Harness）当回答的 AI；macOS/Linux 上还是 Claude Code
+import { startDshAgent } from './agent-dsh.mjs';
 
 // 数据目录和端口：环境变量 VIBE_LEARNING_HOME、VIBE_LEARNING_PORT 可以换（VISUAL_LEARNING_* 是旧名字，也认）
 const ROOT = process.env.VIBE_LEARNING_HOME || process.env.VISUAL_LEARNING_HOME || path.join(os.homedir(), '.vibe-learning');
@@ -30,7 +32,11 @@ const APP = 'vibe-learning';
 // 旧版本的服务也认，好把它换掉
 const OLD_APPS = ['visual-learning'];
 // 服务自己的代码改过，打开时就重启服务
-const CODE = String(Math.max(...['serve.mjs', 'render.mjs'].map((f) => fs.statSync(path.join(HERE, f)).mtimeMs)));
+const CODE = String(Math.max(...['serve.mjs', 'render.mjs', 'agent-dsh.mjs'].map((f) => fs.statSync(path.join(HERE, f)).mtimeMs)));
+
+// Windows 上用 dsh（DeepSeek Harness）当回答的 AI；别的系统上还是 Claude Code。
+// 想在这台机器上强制走 dsh，设 VIBE_LEARNING_AGENT=dsh
+const USE_DSH = process.platform === 'win32' || process.env.VIBE_LEARNING_AGENT === 'dsh';
 
 const COLS = ['qa'];
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
@@ -73,7 +79,7 @@ async function open(slug) {
   if (!st) {
     fs.mkdirSync(ROOT, { recursive: true });
     const log = fs.openSync(LOG_FILE, 'a');
-    spawn(process.execPath, [SELF, 'run'], { detached: true, stdio: ['ignore', log, log] }).unref();
+    spawn(process.execPath, [SELF, 'run'], { detached: true, windowsHide: true, stdio: ['ignore', log, log] }).unref();
     for (let i = 0; i < 50 && !st; i++) {
       await sleep(100);
       st = await status();
@@ -84,8 +90,14 @@ async function open(slug) {
     }
   }
   const url = BASE + '/' + (slug ? slug + '/' : '');
-  execFile(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], () => {});
+  openUrl(url);
   console.log(`Vibe Learning：${url}`);
+}
+
+// 用这台电脑的浏览器打开地址
+function openUrl(url) {
+  if (process.platform === 'win32') return execFile('rundll32', ['url.dll,FileProtocolHandler', url], { windowsHide: true }, () => {});
+  execFile(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], () => {});
 }
 
 async function stop(quiet) {
@@ -94,7 +106,9 @@ async function stop(quiet) {
     if (!quiet) console.log('服务没在运行。');
     return;
   }
-  try { process.kill(st.pid); } catch { /* 已经退出 */ }
+  // 服务下面还跑着回答的 dsh，Windows 上要连子进程一起关
+  if (process.platform === 'win32') execFile('taskkill', ['/PID', String(st.pid), '/T', '/F'], () => {});
+  else { try { process.kill(st.pid); } catch { /* 已经退出 */ } }
   for (let i = 0; i < 30 && (await status()); i++) await sleep(100);
   if (!quiet) console.log('服务已关闭。');
 }
@@ -506,6 +520,8 @@ function runAgent(opts) {
   return run;
 }
 function startAgent({ prompt, cwd, tools, onDelta = () => {}, onStatus = () => {} }) {
+  // Windows（或设了 VIBE_LEARNING_AGENT=dsh）：交给本机的 dsh，见 agent-dsh.mjs
+  if (USE_DSH) return startDshAgent({ prompt, cwd, tools, onDelta, onStatus });
   const env = { ...process.env };
   for (const k of SESSION_ENV) delete env[k];
   const t = CLAUDE_TOOLS[tools];
