@@ -11,13 +11,17 @@ window.__ModuleLoader__.load({
     // 侧栏图标和主面板共用的 id：点图标就是切到这个面板
     const PANEL_ID = 'vibe-learning';
     const DEFAULT_API = 'http://127.0.0.1:4178';
+// dsh 的 layout 服务（apply 里注入后填上）；面板顶栏的「回到会话」用它切回原生会话
+let layoutRef = null;
     const LS_API = 'vl:panel:api';
     const LS_SLUG = 'vl:panel:slug';
 
     // ---------- 样式 ----------
     // 尽量吃 dsh 自己的 --dsw-* 变量，缺了就退回这套兜底色，跟着深色主题走
     const CSS = `
-.vlp{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font-family:var(--dsh-font-family-text-default,var(--dsw-font-family,system-ui,sans-serif));overflow:hidden}
+/* 面板长在 main 席位上，父级是 .mainPanel（侧栏右边那块）。用 flex 撑满它，
+   千万别 position:absolute;inset:0 —— 那会按 .frame 定位，把整个侧栏盖住，用户就回不到会话了 */
+.vlp{position:relative;flex:1 1 auto;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font-family:var(--dsh-font-family-text-default,var(--dsw-font-family,system-ui,sans-serif));overflow:hidden}
 .vlp *{box-sizing:border-box}
 .vlp-head{flex:none;display:flex;align-items:center;gap:8px;height:60px;padding:0 18px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06))}
 .vlp-title{flex:1;min-width:0;font:var(--dsw-font-s-strong-14,600 14px/22px system-ui);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -476,6 +480,11 @@ window.__ModuleLoader__.load({
       }
 
       const header = h('div', { className: 'vlp-head' },
+        h('button', {
+          className: 'vlp-btn vlp-back',
+          title: '回到 dsh 的会话',
+          onClick: () => { if (layoutRef) { try { layoutRef.selectPanel(null); } catch { /* 没有会话可回就先不管 */ } } },
+        }, '← 会话'),
         h('div', { className: 'vlp-title' }, topic ? topic.title : '学习'),
         topics.length > 1 ? h('select', {
           className: 'vlp-sel',
@@ -563,6 +572,8 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply(ctx) {
         ensureStyle();
+        // 拿 layout 服务是为了「回到会话」：selectPanel(null) 就是切回 dsh 自己的会话界面
+        ctx.inject(['layout'], (c) => { layoutRef = c.layout; });
         // 侧栏图标：点它 dsh 自己会把主面板切过来（不用我们写 onClick）
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register(
           { name: 'sidebar.panellist', id: PANEL_ID, order: 30, label: '学习' }, NavIcon));

@@ -118,6 +118,8 @@ dsh plugin --profile web add "C:/path/to/vibe-learning/dsh/panel"
 
 几条踩过的坑：
 
+- 面板**不能**用 `position:absolute;inset:0`：`main` 席位的外层 `<div>` 是 `display:contents`，绝对定位会按 `.frame`（整个窗口）算，面板就把左侧栏盖住了，用户回不到会话，看着像「进了一个没有出口的页面」。正确写法是 `.vlp{position:relative;flex:1 1 auto;min-width:0;min-height:0}`——父级 `.mainPanel` 是 flex，侧栏仍在左边（280px），面板只占右边那块。
+- 回会话有两条路，都通：点侧栏里的任意会话（dsh 自己切回去），或面板顶栏的「← 会话」——它靠 `apply` 里 `ctx.inject(['layout'], (c) => { layoutRef = c.layout })` 拿到的 `layout.selectPanel(null)`。
 - 面板问话不能只发「历史 + 问题」：回答格式（`answer-spec.md`）是页面自己拼进 prompt 的，服务端不会替你加（`ask()` 只有 `flatten(turns)`）。所以 `serve.mjs` 多开了一个 `GET /api/spec` 把 `answer-spec.md` 原文交出来，面板打开时取一次，问话时按 `buildPrompt` 的样子拼一条：主题、资料、`【回答格式】`、最近问答、这次的问题，然后只发一条 turn。
 - 图是拿学习页那套颜色变量画的（`var(--accent)`、`var(--ink-2)`、`var(--sheet)` …）。面板不是学习页，不补这些变量颜色就解析不出来，色块会变成黑的——`.vlp-fig` 里照学习页深浅两套补了一份。
 - `@deepseek-ai/dsh-client-ui-conversation` 这些包**不导出任何组件**（组件都在 `src/client/skeleton/*.tsx` 里，只通过 slot 注册），浏览器端能 `require` 的只有种子表里的 `react`、`react-dom`、`zod`、`@deepseek-ai/dsh-client-ui-primitives` 等。所以面板是照 dsh 的设计变量（`--dsw-alias-*`、`--dsw-specific-bubble` …）手写的，样式跟着主题走，别指望 import 原生组件。
