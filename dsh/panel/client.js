@@ -64,6 +64,24 @@ let setZoomRef = null;
 .vlp-chip-x{border:0;background:none;color:inherit;opacity:.6;cursor:pointer;font-size:14px;line-height:1;padding:2px 4px}
 .vlp-chip-x:hover{opacity:1}
 .vlp-flow{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+/* 两列：左边是「返回 + 搜索框 + 对话列表」，右边才是对话 */
+.vlp-page{flex-direction:row}
+.vlp-side{flex:none;width:283px;min-width:0;display:flex;flex-direction:column;gap:6px;padding:10px 10px 8px;border-right:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));background:var(--dsw-alias-bg-l2,transparent)}
+.vlp-side-top{display:flex;align-items:center;gap:4px}
+.vlp-back,.vlp-new{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:14px;cursor:pointer}
+.vlp-back{font-weight:500}
+.vlp-new{margin-left:auto;width:32px;justify-content:center;padding:0}
+.vlp-back:hover,.vlp-new:hover{background:var(--dsw-specific-selector,rgba(0,0,0,.05))}
+.vlp-search{flex:none;height:32px;margin:2px 0 4px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));border-radius:8px;background:var(--dsw-specific-input-major,transparent);color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:13px;outline:none}
+.vlp-search:focus{border-color:var(--dsw-alias-border-l3,rgba(0,0,0,.2))}
+.vlp-side-label{flex:none;padding:4px 8px;color:var(--dsw-alias-label-secondary,#5b6472);font-size:12px;font-weight:500}
+.vlp-side-list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.vlp-side-row{display:block;width:100%;height:32px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:13px;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vlp-side-row:hover{background:var(--dsw-specific-selector,rgba(0,0,0,.05))}
+.vlp-side-row.on{background:var(--dsw-alias-bg-selected,rgba(0,0,0,.08))}
+.vlp-side-empty{padding:6px 8px;color:var(--dsw-alias-label-tertiary,#8b9096);font-size:12px}
+.vlp-main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+.vlp-ghost{background:transparent;border-color:transparent}
 .vlp-col{max-width:920px;margin:0 auto;padding:28px 44px 24px;display:flex;flex-direction:column;gap:18px}
 .vlp-user{align-self:flex-end;max-width:76%;padding:10px 16px;border-radius:22px;font-size:var(--dsh-content-font-size,15px);line-height:24px;white-space:pre-wrap;background:var(--dsw-specific-bubble,#eff6ff)}
 .vlp-ai{font-size:var(--dsh-content-font-size,15px);line-height:26px}
@@ -279,6 +297,25 @@ let setZoomRef = null;
       const modelEffort = !!(mods.find((m) => m.model === model) || {}).effort;
       const [effort, setEffort] = useState(localStorage.getItem(LS_EFFORT) || EFFORTS[0][0]);
       const [style, setStyle] = useState(localStorage.getItem(LS_STYLE) || '');
+      const [q, setQ] = useState('');   // 左列搜索框
+      // 进这个面板时把 dsh 自己的侧栏收起来，让左边只剩我们这一列；离开再还原。
+      // 侧栏是否展开没有 API 可读，用「新会话」按钮的可见宽度判断。
+      const foldedRef = useRef(false);
+      useEffect(() => {
+        const timer = setTimeout(() => {
+          const btn = [...document.querySelectorAll('button')].find((b) => (b.textContent || '').includes('新会话'));
+          const open = !!btn && btn.getBoundingClientRect().width > 0;
+          if (open && layoutRef) {
+            try { layoutRef.toggleSidebar(); foldedRef.current = true; } catch { /* 收不起来就算了 */ }
+          }
+        }, 200);
+        return () => {
+          clearTimeout(timer);
+          if (foldedRef.current && layoutRef) {
+            try { layoutRef.toggleSidebar(); } catch { /* 还原失败也不拦 */ }
+          }
+        };
+      }, []);
       const [files, setFiles] = useState([]);   // 刚塞进来的资料：[{name, size}]
       const [upErr, setUpErr] = useState('');
       const fileRef = useRef(null);
@@ -599,38 +636,59 @@ let setZoomRef = null;
       }
 
       const header = h('div', { className: 'vlp-head' },
-        h('button', {
-          className: 'vlp-btn vlp-back',
-          title: '回到 dsh 的会话',
-          onClick: () => { if (layoutRef) { try { layoutRef.selectPanel(null); } catch { /* 没有会话可回就先不管 */ } } },
-        }, '← 会话'),
         h('div', { className: 'vlp-title' }, topic ? topic.title : '学习'),
-        topics.length > 1 ? h('select', {
-          className: 'vlp-sel',
-          value: slug,
-          onChange: (e) => { setSlug(e.target.value); localStorage.setItem(LS_SLUG, e.target.value); },
-        }, topics.map((t) => h('option', { key: t.slug, value: t.slug }, (t.preparing ? '开题中 · ' : '') + (t.title || t.slug)))) : null,
-        h('button', { className: 'vlp-btn', onClick: () => { setCreating(false); setSlug(''); setTopic(null); setMsgs([]); } }, '新的'),
-        slug ? h('button', { className: 'vlp-btn', onClick: () => window.open(api() + '/' + slug + '/', '_blank') }, '打开页面') : null,
+        slug ? h('button', { className: 'vlp-btn vlp-ghost', onClick: () => window.open(api() + '/' + slug + '/', '_blank') }, '打开网页版') : null,
         // 右上角是 dsh 自己的浮层（token 计时等），控件都靠左排，右边留空
         h('div', { className: 'vlp-spacer' }));
 
+      // 左边一列：返回 / 搜索 / 对话列表。dsh 的侧栏那一格是 single slot（被工作区占着），
+      // 搬不进去，所以做成跟侧栏同宽同色的第二列，视觉上连着。
+      const kw = q.trim();
+      const shown = topics.filter((t) => !kw || String((t.title || '') + ' ' + t.slug).toLowerCase().includes(kw.toLowerCase()));
+      const side = h('aside', { className: 'vlp-side' },
+        h('div', { className: 'vlp-side-top' },
+          h('button', {
+            className: 'vlp-back',
+            title: '回到 dsh 的会话',
+            onClick: () => { if (layoutRef) { try { layoutRef.selectPanel(null); } catch { /* 没有会话可回就先不管 */ } } },
+          }, '← 返回'),
+          h('button', {
+            className: 'vlp-new',
+            title: '开个新话题',
+            onClick: () => { setCreating(false); setDraft(''); setSlug(''); setTopic(null); setMsgs([]); },
+          }, IconPlus ? h(IconPlus, { size: 16 }) : '+')),
+        h('input', {
+          className: 'vlp-search',
+          placeholder: '搜索框',
+          value: q,
+          onChange: (e) => setQ(e.target.value),
+        }),
+        h('div', { className: 'vlp-side-label' }, '对话'),
+        h('div', { className: 'vlp-side-list' },
+          shown.length ? shown.map((t) => h('button', {
+            key: t.slug,
+            className: 'vlp-side-row' + (t.slug === slug ? ' on' : ''),
+            title: t.title || t.slug,
+            onClick: () => { setCreating(false); setSlug(t.slug); localStorage.setItem(LS_SLUG, t.slug); },
+          }, h('span', { className: 'vlp-side-row-t' }, (t.preparing ? '开题中 · ' : '') + (t.title || t.slug)))) : h('div', { className: 'vlp-side-empty' }, kw ? '没有匹配的' : '还没有话题')));
+
       if (!slug) {
-        return h('div', { className: 'vlp' }, header,
-          h('div', { className: 'vlp-center' },
-            h('div', { className: 'vlp-welcome' },
-              h('h2', null, '想学点什么？'),
-              h('p', null, '问一句就行。它会边讲边画，画出来的图能存下来，下次接着聊。'),
-              h('div', { className: 'vlp-card' },
-                h('textarea', {
-                  className: 'vlp-ta',
-                  placeholder: '比如：为什么天空是蓝的？',
-                  value: draft,
-                  onChange: (e) => setDraft(e.target.value),
-                  onKeyDown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); create(draft); } },
-                }),
-                h('div', { style: { display: 'flex', justifyContent: 'flex-end', marginTop: 8 } },
-                  h('button', { className: 'vlp-btn', disabled: creating || !draft.trim(), onClick: () => create(draft) }, creating ? '在开题…' : '开始学'))))));
+        return h('div', { className: 'vlp vlp-page' }, side,
+          h('section', { className: 'vlp-main' }, header,
+            h('div', { className: 'vlp-center' },
+              h('div', { className: 'vlp-welcome' },
+                h('h2', null, '想学点什么？'),
+                h('p', null, '问一句就行。它会边讲边画，画出来的图能存下来，下次接着聊。'),
+                h('div', { className: 'vlp-card' },
+                  h('textarea', {
+                    className: 'vlp-ta',
+                    placeholder: '比如：为什么天空是蓝的？',
+                    value: draft,
+                    onChange: (e) => setDraft(e.target.value),
+                    onKeyDown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); create(draft); } },
+                  }),
+                  h('div', { style: { display: 'flex', justifyContent: 'flex-end', marginTop: 8 } },
+                    h('button', { className: 'vlp-btn', disabled: creating || !draft.trim(), onClick: () => create(draft) }, creating ? '在开题…' : '开始学')))))));
       }
 
       const list = msgs.map((m, i) => {
@@ -649,7 +707,8 @@ let setZoomRef = null;
           m.stopped ? h('div', { className: 'vlp-hint' }, '已停止') : null);
       });
 
-      return h('div', { className: 'vlp' }, header,
+      return h('div', { className: 'vlp vlp-page' }, side,
+        h('section', { className: 'vlp-main' }, header,
         h('div', { className: 'vlp-flow', ref: flowRef, onScroll },
           h('div', { className: 'vlp-col' },
             msgs.length ? list : h('div', { className: 'vlp-ai' },
@@ -728,7 +787,7 @@ let setZoomRef = null;
                   title: busy ? '停止' : '发送',
                 }, busy || !IconSend ? h('svg', { viewBox: '0 0 24 24', fill: 'none' },
                   h('path', { d: busy ? ICON_STOP : ICON_SEND, fill: 'currentColor' }))
-                  : h(IconSend, { size: 18 })))))));
+                  : h(IconSend, { size: 18 }))))))));
     }
 
     function errorText(code, message) {
